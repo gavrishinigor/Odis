@@ -46,7 +46,7 @@ function plusMinutes(date, time, minutes) {
 
 // Нужна ли задаче запись в Календаре.
 export function wantsEvent(task, g) {
-  if (!task || task.draft || !isISO(task.due)) return false;
+  if (!task || task.kind === 'note' || task.draft || !isISO(task.due)) return false;
   if (task.done) return Boolean(task.calendarEventId); // выполненные не создаём, только помечаем уже созданные
   if (!task.time && !g.syncAllDay) return false;
   return true;

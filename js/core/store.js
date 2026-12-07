@@ -2,6 +2,7 @@
 import { addDays, diffDays, isISO, isValidTime, toISO } from './dates.js';
 import { findTask } from './rules.js';
 import { DEFAULT_GCAL, normalizeGcal } from './gcal.js';
+import { inferFolder, validFolder } from './folders.js';
 
 export const STATE_KEY = 'odis.state.v1';
 export const SECRET_KEY = 'odis.secrets.v1';
@@ -76,12 +77,14 @@ export function migrate(raw) {
       ...t,
       id: typeof t.id === 'string' && t.id ? t.id : newId(),
       title: t.title.trim(),
-      due: isISO(t.due) ? t.due : toISO(new Date()),
-      time: isValidTime(t.time) ? t.time : null,
+      kind: t.kind === 'note' ? 'note' : 'task',
+      folder: validFolder(t.folder) ? t.folder : inferFolder(t.title, t.object),
+      due: t.kind === 'note' ? null : isISO(t.due) ? t.due : toISO(new Date()),
+      time: t.kind !== 'note' && isValidTime(t.time) ? t.time : null,
       object: typeof t.object === 'string' && t.object.trim() ? t.object.trim() : null,
-      done: Boolean(t.done),
-      doneAt: t.done ? t.doneAt || null : null,
-      doneDay: t.done ? t.doneDay || (t.doneAt ? String(t.doneAt).slice(0, 10) : null) : null,
+      done: t.kind !== 'note' && Boolean(t.done),
+      doneAt: t.kind !== 'note' && t.done ? t.doneAt || null : null,
+      doneDay: t.kind !== 'note' && t.done ? t.doneDay || (t.doneAt ? String(t.doneAt).slice(0, 10) : null) : null,
       createdAt: t.createdAt || null,
       carried: Number.isFinite(t.carried) ? t.carried : 0,
       source: t.source || 'manual',
@@ -151,7 +154,7 @@ export function saveSecrets(storage, secrets) {
 export function rollover(state, today) {
   let moved = 0;
   for (const t of state.tasks) {
-    if (!t.done && t.due < today) {
+    if (t.kind !== 'note' && !t.done && t.due < today) {
       t.carried += diffDays(today, t.due);
       t.due = today;
       moved += 1;
@@ -162,11 +165,14 @@ export function rollover(state, today) {
 }
 
 export function addTask(state, fields, now = new Date()) {
+  const note = fields.kind === 'note';
   const task = {
     id: newId(),
-    title: String(fields.title).trim().slice(0, 200),
-    due: isISO(fields.due) ? fields.due : toISO(now),
-    time: isValidTime(fields.time) ? fields.time : null,
+    title: String(fields.title).trim().slice(0, note ? 2000 : 200),
+    kind: note ? 'note' : 'task',
+    folder: validFolder(fields.folder) ? fields.folder : inferFolder(fields.title, fields.object),
+    due: note ? null : isISO(fields.due) ? fields.due : toISO(now),
+    time: !note && isValidTime(fields.time) ? fields.time : null,
     object: fields.object ? String(fields.object).trim().slice(0, 80) : null,
     done: false,
     doneAt: null,
@@ -185,7 +191,7 @@ export function addTask(state, fields, now = new Date()) {
 
 export function setDone(state, id, done, now = new Date()) {
   const t = state.tasks.find((x) => x.id === id);
-  if (!t) return null;
+  if (!t || t.kind === 'note') return null;
   t.done = done;
   t.doneAt = done ? now.toISOString() : null;
   t.doneDay = done ? toISO(now) : null;
@@ -195,10 +201,12 @@ export function setDone(state, id, done, now = new Date()) {
 export function updateTask(state, id, patch) {
   const t = state.tasks.find((x) => x.id === id);
   if (!t) return null;
-  if (typeof patch.title === 'string' && patch.title.trim()) t.title = patch.title.trim().slice(0, 200);
-  if (isISO(patch.due)) t.due = patch.due;
-  if ('time' in patch) t.time = isValidTime(patch.time) ? patch.time : null;
+  const note = t.kind === 'note';
+  if (typeof patch.title === 'string' && patch.title.trim()) t.title = patch.title.trim().slice(0, note ? 2000 : 200);
+  if (!note && isISO(patch.due)) t.due = patch.due;
+  if (!note && 'time' in patch) t.time = isValidTime(patch.time) ? patch.time : null;
   if ('object' in patch) t.object = patch.object ? String(patch.object).trim().slice(0, 80) : null;
+  if (validFolder(patch.folder)) t.folder = patch.folder;
   t.draft = false;
   return t;
 }
@@ -215,7 +223,7 @@ export function removeTask(state, id) {
 const byTime = (a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || (a.createdAt || '').localeCompare(b.createdAt || '');
 
 export function todayOpen(state, today) {
-  return state.tasks.filter((t) => !t.done && t.due <= today).sort(byTime);
+  return state.tasks.filter((t) => t.kind !== 'note' && !t.done && t.due <= today).sort(byTime);
 }
 
 export function todayDone(state, today) {
@@ -224,7 +232,7 @@ export function todayDone(state, today) {
 
 export function upcoming(state, today) {
   const groups = new Map();
-  for (const t of state.tasks.filter((x) => !x.done && x.due > today).sort((a, b) => a.due.localeCompare(b.due) || byTime(a, b))) {
+  for (const t of state.tasks.filter((x) => x.kind !== 'note' && !x.done && x.due > today).sort((a, b) => a.due.localeCompare(b.due) || byTime(a, b))) {
     if (!groups.has(t.due)) groups.set(t.due, []);
     groups.get(t.due).push(t);
   }
@@ -247,9 +255,9 @@ export function applyCommands(state, commands, now = new Date()) {
   const today = toISO(now);
   for (const c of commands) {
     if (c.type === 'add') {
-      result.added.push(addTask(state, { ...c, source: c.draft ? 'raw' : 'voice' }, now));
+      result.added.push(addTask(state, { ...c, source: c.draft ? 'raw' : c.source || 'voice' }, now));
     } else if (c.type === 'done') {
-      const open = todayOpen(state, today).concat(state.tasks.filter((t) => !t.done && t.due > today));
+      const open = todayOpen(state, today).concat(state.tasks.filter((t) => t.kind !== 'note' && !t.done && t.due > today));
       const r = findTask(c.query, open);
       if (r.task) { setDone(state, r.task.id, true, now); result.done.push(r.task); }
       else if (r.ambiguous) result.ambiguous.push(c.query);

@@ -331,7 +331,7 @@ function lookPage() {
     themes.map(([id, name]) => h('button', { type: 'button', 'aria-pressed': String(look.theme === id), onclick: () => { set({ theme: id }); draw(); } }, name)));
   out.push(h('h3.sect-title', {}, 'Тема'));
   out.push(h('div.group.glass', {}, h('div.block', {}, seg,
-    h('p.help', {}, '«Авто» — как на iPhone: днём светлая, ночью тёмная. Фон остаётся тем же, меняются плашки и текст.'))));
+    h('p.help', {}, '«Авто» следует оформлению iPhone.'))));
 
   // Цвет кнопок
   out.push(h('h3.sect-title', {}, 'Цвет кнопок'));
@@ -360,7 +360,7 @@ function lookPage() {
   else preview.classList.add('bg-default');
   const pick = h('button.btn.primary', { type: 'button', onclick: () => pickBg(pick) }, 'Выбрать фото');
   out.push(h('div.group.glass', {}, h('div.block', {},
-    look.hasBg ? preview : h('p.help', {}, 'Сейчас фон по умолчанию — «вечер в кофейне». Можно поставить своё фото.'),
+    look.hasBg ? preview : h('p.help', {}, 'Сейчас фон зависит от темы. Можно поставить своё фото.'),
     pick,
     look.hasBg ? h('button.btn.danger', { type: 'button', onclick: async () => {
       await deleteBg(); set({ hasBg: false }); applyBg(null); draw(); snackbar('Вернул фон по умолчанию');

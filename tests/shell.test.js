@@ -13,6 +13,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 test('версия service worker совпадает с версией приложения', () => {
   const m = read('sw.js').match(/const VERSION = '([^']+)'/);
   assert.equal(m?.[1], APP_VERSION);
+  assert.equal(read('index.html').match(/name="odis-version" content="([^"]+)"/)?.[1], APP_VERSION);
 });
 
 test('все файлы оболочки из sw.js существуют, и все js-модули в кэше', () => {
@@ -47,6 +48,14 @@ test('в коде нет ключей и токенов', () => {
   const files = ['index.html', 'sw.js', 'manifest.webmanifest', ...readdirSync(join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`),
     ...readdirSync(join(ROOT, 'js/core')).map((f) => `js/core/${f}`)];
   for (const f of files) assert.doesNotMatch(read(f), /sk-[A-Za-z0-9_-]{16,}/, `похоже на ключ в ${f}`);
+});
+
+test('на главной раздельные кнопки настроек и добавления; микрофон внутри меню добавления', () => {
+  const html = read('index.html');
+  assert.match(html, /id="openSettings"[^>]+aria-controls="settingsMenu"/);
+  assert.match(html, /id="addToggle"[^>]+aria-controls="captureMenu"/);
+  assert.match(html, /id="captureMenu"[^>]*hidden[\s\S]*id="micBtn"[\s\S]*id="dockInput"/);
+  assert.match(html, /id="fFolder"/);
 });
 
 test('все js-файлы приложения синтаксически корректны (модули для браузера)', async () => {

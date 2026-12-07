@@ -18,7 +18,7 @@ export function applyLook(look) {
   root.style.setProperty('--acc-ink', inkFor(acc));
   root.style.setProperty('--glass-a', String(glassAlpha(look.glass, theme)));
   root.style.setProperty('--blur', `${look.blur}px`);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1a120c' : '#e9dfd4');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#182629' : '#dceeea');
   setRain(look.rain && !reduceMq.matches);
 }
 

@@ -1,10 +1,11 @@
-// ODIS — главный экран: «Сегодня», «Скоро», «Готово», шторка задачи, док-панель (ввод + микрофон).
+// ODIS — главная с папками, план и быстрый ввод задач и заметок.
 import * as S from './core/store.js';
-import { toISO, formatLong, formatRelative } from './core/dates.js';
+import { toISO, formatRelative } from './core/dates.js';
 import { interpret } from './core/assistant.js';
 import { brainReady, REASON_TEXT } from './core/brain.js';
 import { Recorder, transcribe, voiceSupported, micErrorText } from './voice.js';
-import { h, svg, ICONS, confirmBox, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
+import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
+import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
 import { applyLook } from './theme.js';
 import { loadBg, applyBg } from './bg.js';
@@ -17,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 const app = {
   state: S.load(storage),
   secrets: S.loadSecrets(storage),
-  view: 'today',
+  view: 'home',
   storage,
   today: () => toISO(new Date()),
   persist() {
@@ -31,7 +32,7 @@ const app = {
   saveSecrets() { S.saveSecrets(storage, app.secrets); },
   render,
 };
-window.__odis = app; // для отладки в консоли
+
 
 function uiPrefs() {
   try { return JSON.parse(storage.getItem(UI_KEY) || '{}'); } catch { return {}; }
@@ -70,43 +71,43 @@ function checkDay() {
 // ---------- отрисовка ----------
 function render() {
   const t = app.today();
+  const { view } = app;
+  const home = view === 'home';
+  const folder = folderForView(view);
+  $('app').dataset.screen = home ? 'home' : 'detail';
+  $('homeView').hidden = !home;
+  $('dayLayer').hidden = !home;
+  $('detailHead').hidden = home;
+  $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово' }[view] || '';
+  for (const sec of document.querySelectorAll('.view')) sec.hidden = sec.dataset.view !== (folder ? 'folder' : view);
+  if (home) renderHome(t);
+  else if (folder) renderFolder(folder, t);
+  else if (view === 'today') renderToday(S.todayOpen(app.state, t), S.todayDone(app.state, t), t);
+  else if (view === 'soon') renderSoon(S.upcoming(app.state, t), t);
+  else if (view === 'done') renderDone(S.todayDone(app.state, t), t);
+}
+
+const folderForView = (view) => view === 'inbox' ? 'inbox' : view.startsWith('folder-') && validFolder(view.slice(7)) ? view.slice(7) : null;
+const viewForFolder = (folder) => folder === 'inbox' ? folder : `folder-${folder}`;
+const folderIcons = { home: 'house', work: 'case', health: 'heart', family: 'people' };
+function renderHome(t) {
   const open = S.todayOpen(app.state, t);
-  const doneToday = S.todayDone(app.state, t);
-  const soon = S.upcoming(app.state, t);
-  const soonCount = soon.reduce((n, g) => n + g.tasks.length, 0);
+  const inbox = app.state.tasks.filter((item) => item.folder === 'inbox' && !item.done).length;
+  const button = (view, title, icon, n = 0) => h('button.route', { type: 'button', dataset: { route: view } },
+    svg(icon), h('span.route-label', {}, title), n ? h('span.route-count', { 'aria-label': `Записей: ${n}` }, n) : null);
+  $('planRoutes').replaceChildren(button('today', 'Сегодня', 'cal', open.length), button('soon', 'Ближайшие дни', 'clock'), button('inbox', FOLDERS.inbox, 'inbox', inbox));
+  $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).filter(([id]) => id !== 'inbox').map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
+  const times = open.filter((item) => item.time).slice(0, 3);
+  $('dayLayer').replaceChildren(h('p', {}, 'Сегодня'), ...times.map((item) => h('div', {}, h('span', {}, item.title), h('time', { datetime: item.time }, item.time))));
+}
 
-  const long = formatLong(t);
-  $('topDate').textContent = long.charAt(0).toUpperCase() + long.slice(1);
-  $('topTitle').textContent = { today: 'Сегодня', soon: 'Скоро', done: 'Готово' }[app.view];
-
-  // плитки: «Сделано сегодня» и «Скоро»
-  const total = open.length + doneToday.length;
-  const carried = open.filter((x) => x.carried > 0).length;
-  $('tileTodayN').textContent = `${doneToday.length}/${total}`;
-  const rowT = $('tileTodayRow');
-  rowT.textContent = carried ? `Перенос: ${carried}` : total && doneToday.length === total ? 'Всё сделано' : `Осталось: ${open.length}`;
-  rowT.classList.toggle('warn', carried > 0);
-  $('tileToday').setAttribute('aria-label', `Сделано сегодня ${doneToday.length} из ${total}. Открыть «Сегодня»`);
-  $('tileSoonN').textContent = String(soonCount);
-  $('tileSoonRow').textContent = soon.length ? `Ближайшая: ${formatRelative(soon[0].date, t).toLowerCase()}` : 'Ничего не запланировано';
-  $('tileSoon').setAttribute('aria-label', `Скоро задач: ${soonCount}. Открыть «Скоро»`);
-  for (const b of document.querySelectorAll('.nav-btn')) {
-    if (b.dataset.nav === app.view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-  }
-
-  for (const tab of document.querySelectorAll('.tab')) {
-    const v = tab.dataset.view;
-    tab.setAttribute('aria-selected', String(v === app.view));
-    const n = v === 'today' ? open.length : v === 'soon' ? soonCount : 0;
-    tab.replaceChildren(tab.dataset.label || (tab.dataset.label = tab.textContent), n ? h('span.count', {}, n) : '');
-  }
-  const idx = ['today', 'soon', 'done'].indexOf(app.view);
-  document.querySelector('.tab-pill').style.transform = `translateX(${idx * 100}%)`;
-
-  for (const sec of document.querySelectorAll('.view')) sec.hidden = sec.dataset.view !== app.view;
-  if (app.view === 'today') renderToday(open, doneToday, t);
-  if (app.view === 'soon') renderSoon(soon, t);
-  if (app.view === 'done') renderDone(doneToday, t);
+function renderFolder(folder, t) {
+  const box = $('view-folder');
+  const items = app.state.tasks.filter((item) => item.folder === folder).slice().reverse();
+  const groups = [['Задачи', items.filter((x) => x.kind !== 'note' && !x.done)], ['Заметки', items.filter((x) => x.kind === 'note')], ['Выполнено', items.filter((x) => x.done)]];
+  box.replaceChildren(...(items.length ? groups.flatMap(([label, entries]) => entries.length ? [
+    h('h2.group-title', {}, label), h('ul.list', { role: 'list' }, entries.map((x) => card(x, t, { folder: true }))),
+  ] : []) : [emptyState(['Пока пусто', 'Добавьте задачу или продиктуйте: «Заметка в папку Работа: …».'])]));
 }
 
 function renderToday(open, doneToday, t) {
@@ -134,6 +135,7 @@ function renderToday(open, doneToday, t) {
     parts.push(h('h2.group-title', {}, `Выполнено · ${doneToday.length}`));
     parts.push(h('ul.list', { role: 'list' }, doneToday.map((x) => card(x, t))));
   }
+  parts.push(h('button.history-link', { type: 'button', onclick: () => go('done') }, 'История выполненного ›'));
   box.replaceChildren(...parts);
 }
 
@@ -177,16 +179,19 @@ function chip(icon, text, cls = '') {
   return c;
 }
 
-function card(task, t) {
+function card(task, t, { folder = false } = {}) {
   const meta = [];
+  const note = task.kind === 'note';
   if (task.time) meta.push(chip('clock', task.time));
+  if (!note && folder) meta.push(chip('cal', formatRelative(task.due, t)));
+  if (!folder && validFolder(task.folder)) meta.push(chip(null, FOLDERS[task.folder]));
   if (task.object) meta.push(chip('pin', task.object));
   if (!task.done && task.carried > 0) meta.push(chip('back', `перенесено ${task.carried} ${plural(task.carried, 'день', 'дня', 'дней')}`, 'warn'));
   if (task.draft) meta.push(chip('pen', 'черновик — проверьте', 'draft'));
 
   const li = h('li.card.glass', { dataset: { id: task.id } });
   if (task.done) li.classList.add('done');
-  const check = h('button.check', {
+  const check = note ? h('span.note-mark', {}, svg('pen')) : h('button.check', {
     type: 'button',
     'aria-label': task.done ? `Вернуть в работу: ${task.title}` : `Выполнено: ${task.title}`,
     'aria-pressed': String(task.done),
@@ -220,10 +225,16 @@ function openSheet(id) {
   const task = app.state.tasks.find((x) => x.id === id);
   if (!task) return;
   sheetId = id;
+  const isNote = task.kind === 'note';
+  $('sheetTitle').textContent = isNote ? 'Заметка' : 'Задача';
+  $('fTitle').maxLength = isNote ? 2000 : 200;
   $('fTitle').value = task.title;
-  $('fDue').value = task.due;
+  $('scheduleFields').hidden = isNote;
+  $('fDue').disabled = $('fTime').disabled = isNote;
+  $('fDue').value = task.due || '';
   $('fTime').value = task.time || '';
   $('fObject').value = task.object || '';
+  $('fFolder').value = task.folder || 'inbox';
   const note = $('sheetNote');
   note.hidden = !task.draft;
   note.textContent = task.draft ? 'Черновик: фраза сохранена как есть. Поправьте название, дату и объект — и нажмите «Сохранить».' : '';
@@ -248,7 +259,7 @@ $('sheetForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const title = $('fTitle').value.trim();
   if (!title) { $('fTitle').focus(); return; }
-  S.updateTask(app.state, sheetId, { title, due: $('fDue').value, time: $('fTime').value || null, object: $('fObject').value });
+  S.updateTask(app.state, sheetId, { title, due: $('fDue').value, time: $('fTime').value || null, object: $('fObject').value, folder: $('fFolder').value });
   app.persist();
   closeSheet();
   render();
@@ -265,32 +276,66 @@ $('sheetDelete').addEventListener('click', () => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
-// ---------- вкладки, плитки, нижнее меню ----------
-function go(view) { app.view = view; render(); window.scrollTo({ top: 0 }); }
-for (const tab of document.querySelectorAll('.tab')) tab.addEventListener('click', () => go(tab.dataset.view));
-for (const tile of document.querySelectorAll('.tile')) tile.addEventListener('click', () => go(tile.dataset.go));
-for (const b of document.querySelectorAll('.nav-btn')) {
-  if (b.dataset.nav !== 'settings') b.addEventListener('click', () => go(b.dataset.nav));
+// Ключ `home` занят главной; папка «Дом» хранится и открывается как `folder-home`.
+function go(view) {
+  app.view = view;
+  render();
+  window.scrollTo({ top: 0 });
+  $(view === 'home' ? 'homeTitle' : 'topTitle').focus({ preventScroll: true });
 }
+$('homeView').addEventListener('click', (e) => {
+  const route = e.target.closest('button[data-route]')?.dataset.route;
+  if (route) go(route);
+});
+$('goHome').addEventListener('click', () => go('home'));
+$('fFolder').replaceChildren(...Object.entries(FOLDERS).map(([id, name]) => h('option', { value: id }, name)));
 
 // ---------- ввод текста и голос ----------
 const input = $('dockInput');
 const dock = $('dock');
+const viewport = window.visualViewport;
+function fitKeyboard() {
+  const offset = viewport && document.activeElement === input ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+  dock.style.setProperty('--keyboard', `${offset}px`);
+}
+viewport?.addEventListener('resize', fitKeyboard);
+viewport?.addEventListener('scroll', fitKeyboard);
+input.addEventListener('blur', () => dock.style.removeProperty('--keyboard'));
+let busy = false;
+let openingMic = false;
+const mic = $('micBtn');
+
+function showCapture(open, focus = false) {
+  if (!open && (openingMic || mic.dataset.state !== 'idle')) return;
+  $('captureMenu').hidden = !open;
+  $('addToggle').setAttribute('aria-expanded', String(open));
+  if (!open) {
+    $('dockForm').hidden = true;
+    $('captureWrite').setAttribute('aria-expanded', 'false');
+  }
+  if (focus) (open ? mic : $('addToggle')).focus({ preventScroll: true });
+}
+function textInput() {
+  showCapture(true);
+  $('dockForm').hidden = false;
+  $('captureWrite').setAttribute('aria-expanded', 'true');
+  input.focus();
+}
+$('addToggle').addEventListener('click', () => showCapture($('captureMenu').hidden, true));
+$('captureWrite').addEventListener('click', textInput);
 input.addEventListener('input', () => {
-  const typing = input.value.trim().length > 0;
-  dock.classList.toggle('typing', typing);
-  $('sendBtn').hidden = !typing;
+  $('sendBtn').hidden = !input.value.trim();
 });
 $('dockForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
   input.value = '';
   input.dispatchEvent(new Event('input'));
+  showCapture(false);
   await handleText(text, 'text');
 });
 
-let busy = false;
 async function handleText(text, source) {
   busy = true;
   const willAsk = brainReady(app.state.settings, app.secrets).ok;
@@ -300,12 +345,13 @@ async function handleText(text, source) {
     const snap = snapshot();
     const res = S.applyCommands(app.state, r.commands.map((c) => ({ ...c, source })));
     app.persist();
-    // новые задачи — на вкладке, где их видно
-    if (res.added.length && res.added.every((x) => x.due > app.today())) app.view = 'soon';
-    else if (res.added.length) app.view = 'today';
-    render();
+    const folders = new Set(res.added.map((x) => x.folder));
+    if (folders.size === 1) go(viewForFolder(res.added[0].folder));
+    else if (folders.size > 1) go('home');
+    else render();
     const parts = [];
-    if (res.added.length) parts.push(res.added.length === 1 ? `Добавлено: ${res.added[0].title}` : `Добавлено задач: ${res.added.length}`);
+    if (res.added.length === 1) parts.push(`Сохранено в «${FOLDERS[res.added[0].folder]}»: ${res.added[0].title.slice(0, 100)}`);
+    else if (res.added.length > 1) parts.push(`Сохранено: ${res.added.length} · ${[...folders].map((id) => FOLDERS[id]).join(', ')}`);
     if (res.done.length) parts.push(res.done.length === 1 ? `Выполнено: ${res.done[0].title}` : `Выполнено: ${res.done.length}`);
     if (res.notFound.length) parts.push(`Не нашёл: ${res.notFound.join(', ')}`);
     if (res.ambiguous.length) parts.push(`Уточните, какую: ${res.ambiguous.join(', ')}`);
@@ -324,27 +370,34 @@ async function handleText(text, source) {
 }
 
 const recorder = new Recorder();
-const mic = $('micBtn');
 let recTick = null;
 let recLimit = null;
 const MAX_REC_MS = 120000;
 
 function setMic(state) {
   mic.dataset.state = state;
+  mic.disabled = state === 'busy';
   mic.setAttribute('aria-label', state === 'rec' ? 'Закончить запись' : state === 'busy' ? 'Обрабатываю' : 'Надиктовать');
 }
 
 mic.addEventListener('click', async () => {
-  if (busy && mic.dataset.state !== 'rec') return;
+  if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
+  if (mic.dataset.state !== 'idle') return;
   const ready = brainReady(app.state.settings, app.secrets);
-  if (!voiceSupported() || !ready.ok) { await keyboardFallback(ready); return; }
+  if (!voiceSupported() || !ready.ok) { keyboardFallback(); return; }
+  openingMic = true;
   try {
     await recorder.start();
   } catch (e) {
-    status(micErrorText(e), { error: true, ms: 8000 });
+    recorder.cancel();
+    status(`${micErrorText(e)}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 8000 });
     return;
+  } finally {
+    openingMic = false;
   }
+  $('dockForm').hidden = true;
+  $('captureWrite').setAttribute('aria-expanded', 'false');
   setMic('rec');
   const started = Date.now();
   const tick = () => {
@@ -362,41 +415,55 @@ async function finishRecording() {
   if (mic.dataset.state !== 'rec') return;
   setMic('busy');
   status('Расшифровываю…', { ms: 0 });
-  const rec = await recorder.stop();
-  if (!rec || rec.ms < 700 || !rec.blob.size) {
-    setMic('idle');
-    status('Слишком коротко — нажмите и говорите', { error: true });
-    return;
-  }
+  let saved = false;
   try {
+    const rec = await recorder.stop();
+    if (!rec || rec.ms < 700 || !rec.blob.size) {
+      status('Слишком коротко — нажмите и говорите', { error: true });
+      return;
+    }
     const text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
-    status(`«${text.length > 80 ? text.slice(0, 80) + '…' : text}»`, { ms: 0 });
     await handleText(text, 'voice');
+    saved = true;
   } catch (e) {
-    status(`${e.message}. Можно продиктовать клавиатурой: поле ввода → значок микрофона`, { error: true, ms: 9000 });
+    recorder.cancel();
+    status(`${e.message}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 9000 });
   } finally {
     setMic('idle');
+    if (saved) showCapture(false);
   }
 }
 
-async function keyboardFallback(ready) {
-  const why = !voiceSupported()
-    ? 'Этот браузер не умеет записывать звук.'
-    : ready.reason === 'no_key'
-      ? 'Для расшифровки голоса нужен ключ ИИ-провайдера.'
-      : 'Голос расшифровывает ИИ-провайдер, а «Мозг (ИИ)» сейчас выключен.';
-  const go = await confirmBox({
-    title: 'Голос пока не настроен',
-    text: `${why}\nМожно диктовать клавиатурой iPhone: нажмите поле ввода и значок микрофона на клавиатуре — это работает без ключа.`,
-    ok: 'Диктовать клавиатурой',
-    cancel: 'Настройки ИИ',
-  });
-  if (go) input.focus();
-  else openSettings(app, 'brain');
+function keyboardFallback() {
+  // Синхронно с нажатием: Safari не всегда открывает клавиатуру после await.
+  textInput();
+  status('Нажмите микрофон на клавиатуре iPhone. Микрофон ODIS настраивается в «Мозг (ИИ)».', { ms: 10000 });
 }
 
 // ---------- настройки ----------
-$('openSettings').addEventListener('click', () => openSettings(app));
+function showSettingsMenu(open, focus = false) {
+  $('settingsMenu').hidden = !open;
+  $('openSettings').setAttribute('aria-expanded', String(open));
+  if (focus) (open ? $('settingsMenu').querySelector('button') : $('openSettings')).focus({ preventScroll: true });
+}
+$('openSettings').addEventListener('click', () => showSettingsMenu($('settingsMenu').hidden, true));
+$('settingsMenu').addEventListener('click', (e) => {
+  const page = e.target.closest('button[data-settings]')?.dataset.settings;
+  if (!page) return;
+  if (openingMic || mic.dataset.state !== 'idle') { status('Сначала закончите запись.', { error: true }); return; }
+  showSettingsMenu(false);
+  showCapture(false);
+  openSettings(app, page);
+});
+document.addEventListener('click', (e) => {
+  if (!$('settingsAnchor').contains(e.target)) showSettingsMenu(false);
+  if (!dock.contains(e.target)) showCapture(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('settingsMenu').hidden) showSettingsMenu(false, true);
+  else if (!$('captureMenu').hidden) showCapture(false, true);
+});
 
 // ---------- служебное ----------
 function isStandalone() {
@@ -420,11 +487,6 @@ async function boot() {
   try {
     if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
   } catch { /* не поддерживается */ }
-  // на localhost кэш мешает разработке — включается только с ?sw=1
-  const devHost = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.search.includes('sw=1');
-  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !devHost) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* офлайн-кэш не обязателен */ });
-  }
 }
 boot();
 

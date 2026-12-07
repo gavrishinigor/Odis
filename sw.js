@@ -1,12 +1,13 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.3.0'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.4.0'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
 const SHELL = [
   './',
   'index.html',
   'manifest.webmanifest',
   'css/app.css',
+  'js/launch.js',
   'js/app.js',
   'js/ui.js',
   'js/settings.js',
@@ -20,6 +21,7 @@ const SHELL = [
   'js/core/assistant.js',
   'js/core/brain.js',
   'js/core/dates.js',
+  'js/core/folders.js',
   'js/core/rules.js',
   'js/core/store.js',
   'js/core/color.js',
@@ -32,7 +34,11 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })))).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'odis-version') e.ports[0]?.postMessage(VERSION);
 });
 
 self.addEventListener('activate', (e) => {
@@ -53,7 +59,7 @@ self.addEventListener('fetch', (e) => {
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req)
-        .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('index.html', copy)); return res; })
+        .then((res) => res.ok ? res : caches.match('index.html').then((r) => r || res))
         .catch(() => caches.match('index.html').then((r) => r || caches.match('./'))),
     );
     return;

@@ -22,15 +22,18 @@ function cut(s, match) {
 }
 
 // ---------- время ----------
+const CLOCK_WORDS = { час: 1, один: 1, два: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12 };
+const CLOCK_HOUR = `(?:\\d{1,2}|${Object.keys(CLOCK_WORDS).join('|')})`;
+const clockHour = (word) => CLOCK_WORDS[word.toLowerCase()] ?? Number(word);
 export function extractTime(s) {
   let m = s.match(re(`${B}(?:в|к|до|около)\\s+(\\d{1,2})[:.](\\d{2})${E}`));
   if (m) {
     const h = +m[1], min = +m[2];
     if (h <= 23 && min <= 59) return { time: `${pad(h)}:${pad(min)}`, rest: cut(s, m) };
   }
-  m = s.match(re(`${B}(?:в|к)\\s+(\\d{1,2})\\s*(?:час(?:а|ов)?\\s*)?(утра|дня|вечера|ночи)${E}`));
+  m = s.match(re(`${B}(?:в|к)\\s+(${CLOCK_HOUR})\\s*(?:час(?:а|ов)?\\s*)?(утра|дня|вечера|ночи)${E}`));
   if (m) {
-    let h = +m[1];
+    let h = clockHour(m[1]);
     const part = m[2].toLowerCase();
     if (h >= 1 && h <= 12) {
       if (part === 'утра') h = h === 12 ? 0 : h;
@@ -40,8 +43,8 @@ export function extractTime(s) {
       return { time: `${pad(h)}:00`, rest: cut(s, m) };
     }
   }
-  m = s.match(re(`${B}(?:в|к)\\s+(\\d{1,2})\\s+час(?:а|ов)?${E}`));
-  if (m && +m[1] <= 23) return { time: `${pad(+m[1])}:00`, rest: cut(s, m) };
+  m = s.match(re(`${B}(?:в|к)\\s+(${CLOCK_HOUR})\\s+час(?:а|ов)?${E}`));
+  if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m) };
   // «утром / днём / вечером» без часа: из названия убираем, время не выдумываем
   m = s.match(re(`${B}(?:с\\s+)?(?:утром|днем|вечером|ночью|с\\s+утра)${E}`));
   if (m) return { time: null, rest: cut(s, m) };

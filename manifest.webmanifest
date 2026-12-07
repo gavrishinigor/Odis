@@ -1,7 +1,7 @@
 {
   "name": "ODIS — задачи голосом",
   "short_name": "ODIS",
-  "description": "Голосовой список задач: сегодня, скоро, готово",
+  "description": "Голосовой планировщик задач и заметок по папкам",
   "lang": "ru",
   "dir": "ltr",
   "id": "./",
@@ -9,8 +9,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#1a120c",
-  "theme_color": "#1a120c",
+  "background_color": "#182629",
+  "theme_color": "#182629",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
