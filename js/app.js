@@ -21,15 +21,23 @@ const app = {
   view: 'home',
   storage,
   today: () => toISO(new Date()),
-  persist() {
-    app.saveQuiet();
+  persist(next = app.state) {
+    if (!app.saveQuiet(next)) return false;
+    app.state = next;
     scheduleSync();
+    return true;
   },
   // сохранить без запуска синхронизации (её собственные изменения)
-  saveQuiet() {
-    if (!S.save(storage, app.state)) status('Не удалось сохранить на устройстве — память заполнена?', { error: true, ms: 6000 });
+  saveQuiet(next = app.state) {
+    if (S.save(storage, next)) return true;
+    status('Не удалось сохранить на устройстве. Проверьте хранилище и повторите.', { error: true, ms: 0 });
+    return false;
   },
-  saveSecrets() { S.saveSecrets(storage, app.secrets); },
+  saveSecrets(apiKey) {
+    if (!S.saveSecrets(storage, { apiKey })) return false;
+    app.secrets.apiKey = apiKey;
+    return true;
+  },
   render,
 };
 
@@ -43,24 +51,38 @@ function setUiPref(k, v) {
 }
 
 // ---------- отмена ----------
-const snapshot = () => JSON.stringify(app.state.tasks);
+const snapshot = () => structuredClone(app.state.tasks);
+function commitTasks(change) {
+  const next = { ...app.state, tasks: snapshot(), calDeletes: [...app.state.calDeletes] };
+  change(next);
+  return app.persist(next);
+}
+
 function restore(snap) {
-  const back = JSON.parse(snap);
-  // задачи, которых после отмены не будет, уже могли попасть в Календарь — их события удалим
-  const keep = new Set(back.map((x) => x.id));
-  for (const t of app.state.tasks) if (!keep.has(t.id) && t.calendarEventId) app.state.calDeletes.push(t.calendarEventId);
-  app.state.tasks = back;
-  app.persist();
-  render();
+  const restored = commitTasks((next) => {
+    const keep = new Set(snap.map((task) => task.id));
+    const current = new Map(next.tasks.map((task) => [task.id, task]));
+    for (const task of next.tasks) {
+      if (!keep.has(task.id) && task.calendarEventId) next.calDeletes.push(task.calendarEventId);
+    }
+    next.tasks = snap.map((task) => {
+      const live = current.get(task.id);
+      if (live) return { ...task, calendarEventId: live.calendarEventId, calSig: live.calSig };
+      return next.calDeletes.includes(task.calendarEventId) ? { ...task } : { ...task, calendarEventId: null, calSig: null };
+    });
+  });
+  if (restored) render();
 }
 
 // ---------- автоперенос ----------
 let midnightTimer = null;
 function checkDay() {
   const t = app.today();
-  const moved = S.rollover(app.state, t);
-  app.persist();
-  if (moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'задача', 'задачи', 'задач')}`);
+  let moved;
+  if (app.state.lastDay !== t || app.state.tasks.some((task) => !task.done && task.due && task.due < t)) {
+    const saved = commitTasks((next) => { moved = S.rollover(next, t); });
+    if (saved && moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'задача', 'задачи', 'задач')}`);
+  }
   render();
   clearTimeout(midnightTimer);
   const now = new Date();
@@ -186,6 +208,9 @@ function card(task, t, { folder = false } = {}) {
   if (!note && folder) meta.push(chip('cal', formatRelative(task.due, t)));
   if (!folder && validFolder(task.folder)) meta.push(chip(null, FOLDERS[task.folder]));
   if (task.object) meta.push(chip('pin', task.object));
+  if (task.volume) meta.push(chip(null, task.volume));
+  if (task.calendar === false) meta.push(chip(null, 'Без Календаря'));
+  if (task.calendar === true) meta.push(chip('cal', 'В Календарь'));
   if (!task.done && task.carried > 0) meta.push(chip('back', `перенесено ${task.carried} ${plural(task.carried, 'день', 'дня', 'дней')}`, 'warn'));
   if (task.draft) meta.push(chip('pen', 'черновик — проверьте', 'draft'));
 
@@ -209,8 +234,7 @@ function toggleDone(id, li) {
   if (!task) return;
   const snap = snapshot();
   const willBeDone = !task.done;
-  S.setDone(app.state, id, willBeDone);
-  app.persist();
+  if (!commitTasks((next) => S.setDone(next, id, willBeDone))) return;
   li.classList.toggle('done', willBeDone);
   if (willBeDone) li.classList.add('just-done');
   snackbar(willBeDone ? `Выполнено: ${task.title}` : `Вернул в работу: ${task.title}`, () => restore(snap));
@@ -234,6 +258,10 @@ function openSheet(id) {
   $('fDue').value = task.due || '';
   $('fTime').value = task.time || '';
   $('fObject').value = task.object || '';
+  $('taskDetails').hidden = isNote;
+  $('fVolume').value = task.volume || '';
+  $('fCalendar').value = task.calendar === null ? '' : String(task.calendar);
+  $('sheetError').hidden = true;
   $('fFolder').value = task.folder || 'inbox';
   const note = $('sheetNote');
   note.hidden = !task.draft;
@@ -259,8 +287,12 @@ $('sheetForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const title = $('fTitle').value.trim();
   if (!title) { $('fTitle').focus(); return; }
-  S.updateTask(app.state, sheetId, { title, due: $('fDue').value, time: $('fTime').value || null, object: $('fObject').value, folder: $('fFolder').value });
-  app.persist();
+  const calendar = $('fCalendar').value;
+  const saved = commitTasks((next) => S.updateTask(next, sheetId, {
+    title, due: $('fDue').value, time: $('fTime').value || null, object: $('fObject').value,
+    folder: $('fFolder').value, volume: $('fVolume').value, calendar: calendar ? calendar === 'true' : null,
+  }));
+  if (!saved) { $('sheetError').hidden = false; return; }
   closeSheet();
   render();
 });
@@ -268,8 +300,7 @@ $('sheetDelete').addEventListener('click', () => {
   const task = app.state.tasks.find((x) => x.id === sheetId);
   if (!task) return;
   const snap = snapshot();
-  S.removeTask(app.state, sheetId);
-  app.persist();
+  if (!commitTasks((next) => S.removeTask(next, sheetId))) { $('sheetError').hidden = false; return; }
   closeSheet();
   render();
   snackbar(`Удалено: ${task.title}`, () => restore(snap));
@@ -330,21 +361,30 @@ $('dockForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
-  input.value = '';
-  input.dispatchEvent(new Event('input'));
-  showCapture(false);
-  await handleText(text, 'text');
+  input.readOnly = true;
+  try {
+    if (await handleText(text, 'text')) {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      showCapture(false);
+    } else {
+      showCapture(true);
+      $('dockForm').hidden = false;
+      $('captureWrite').setAttribute('aria-expanded', 'true');
+    }
+  } finally { input.readOnly = false; }
 });
 
 async function handleText(text, source) {
   busy = true;
+  hideSnack();
   const willAsk = brainReady(app.state.settings, app.secrets).ok;
   if (willAsk) status('Разбираю…', { ms: 0 });
   try {
     const r = await interpret({ text, today: app.today(), settings: app.state.settings, secrets: app.secrets });
     const snap = snapshot();
-    const res = S.applyCommands(app.state, r.commands.map((c) => ({ ...c, source })));
-    app.persist();
+    let res;
+    if (!commitTasks((next) => { res = S.applyCommands(next, r.commands.map((c) => ({ ...c, source }))); })) return false;
     const folders = new Set(res.added.map((x) => x.folder));
     if (folders.size === 1) go(viewForFolder(res.added[0].folder));
     else if (folders.size > 1) go('home');
@@ -362,8 +402,10 @@ async function handleText(text, source) {
     } else {
       status('');
     }
+    return true;
   } catch (err) {
     status(`Ошибка: ${err?.message || err}`, { error: true, ms: 6000 });
+    return false;
   } finally {
     busy = false;
   }
@@ -384,6 +426,7 @@ mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
+  if (input.value.trim()) { textInput(); return; }
   const ready = brainReady(app.state.settings, app.secrets);
   if (!voiceSupported() || !ready.ok) { keyboardFallback(); return; }
   openingMic = true;
@@ -423,8 +466,12 @@ async function finishRecording() {
       return;
     }
     const text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
-    await handleText(text, 'voice');
-    saved = true;
+    saved = await handleText(text, 'voice');
+    if (!saved) {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      textInput();
+    }
   } catch (e) {
     recorder.cancel();
     status(`${e.message}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 9000 });

@@ -3,8 +3,8 @@ export const FOLDERS = Object.freeze({ inbox: 'Входящие', home: 'Дом'
 export const validFolder = (value) => typeof value === 'string' && Object.hasOwn(FOLDERS, value);
 const words = (value) => String(value || '').toLocaleLowerCase('ru').replaceAll('ё', 'е').match(/\p{L}+/gu) || [];
 const hints = {
-  home: /^(?:молок[оауе]|яйц[аое]|сметан\p{L}*|продукт\p{L}*|продукты|уборк\p{L}*|квартир\p{L}*|коммунал\p{L}*|посуд\p{L}*|дом[ауе]?)$/u,
-  work: /^(?:смет(?:[ауеы]|ой|ами|ам)?|объект\p{L}*|заказчик\p{L}*|прораб\p{L}*|плитк\p{L}*|затирк\p{L}*|акт[ауеы]?)$/u,
+  home: /^(?:молок[оауе]|хлеб(?:а|ом|у)?|яйц[аое]|сметан\p{L}*|продукт\p{L}*|уборк\p{L}*|квартир\p{L}*|коммунал\p{L}*|посуд\p{L}*|дом[ауе]?)$/u,
+  work: /^(?:смет(?:[ауеы]|ой|ами|ам)?|объект\p{L}*|заказчик\p{L}*|прораб\p{L}*|плитк\p{L}*|затирк\p{L}*|стяжк\p{L}*|грунтовк\p{L}*|штукатур\p{L}*|акт[ауеы]?)$/u,
   health: /^(?:врач\p{L}*|клиник\p{L}*|стоматолог\p{L}*|лекарств\p{L}*|анализ\p{L}*|аптек\p{L}*|таблет\p{L}*)$/u,
   family: /^(?:мам[аыуеой]{1,2}|пап[аыуеой]{1,2}|бабушк\p{L}*|дедушк\p{L}*|семь\p{L}*|жен[аыеу]|муж[ауе]?|близк\p{L}*)$/u,
 };
@@ -28,8 +28,9 @@ const knownNoteFolder = new RegExp(`^в\\s+папк[ау]\\s+[«"“]?(${Object.
 const destination = /(?:^|\s)в\s+папк[ау]\s+[«"“]?([^:«»"“”.!?]+)[»"”]?[.!?]*$/iu;
 const noteHead = /^(?:(?:запиши|записать|добавь|добавить|создай|сохрани)\s+)?(?:заметку|заметка)(?=\s|[:—–-]|$)/iu;
 const action = 'куп(?:и|ить)|закажи|заказать|отправ(?:ь|ить)|позвон(?:и|ить)|запиши[ст]ь?ся|запишись|записаться|забер(?:и|ёшь)|забрать|оплати(?:ть)?|свер(?:ь|ить)|проверь|проверить|полож(?:и|ить)|отвези|отвезти|привези|привезти|зайди|зайти|заедь|заехать|сделай|сделать';
-const startsAction = new RegExp(`^(?:${action})(?=\\s|$)`, 'iu');
-const addJoin = new RegExp(`\\s+и\\s+(?=(?:${action})(?=\\s|$))`, 'iu');
+const workAction = 'улож(?:и|ить)|замер(?:ь|ить)|заштукатур(?:ь|ить)|загрунтуй|загрунтовать';
+const startsAction = new RegExp(`^(?:${action}|${workAction})(?=\\s|$)`, 'iu');
+const addJoin = new RegExp(`\\s+и\\s+(?=(?:${action}|${workAction})(?=\\s|$))`, 'iu');
 
 export const actionPhrase = (text) => startsAction.test(text);
 export const splitActions = (text) => text.split(addJoin);

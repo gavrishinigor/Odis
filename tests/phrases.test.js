@@ -66,3 +66,33 @@ test('непонятная фраза при выключенном ИИ — ч�
   assert.equal(got[0].draft, true);
   assert.equal(got[0].title, 'Церезит СЕ 40 антрацит две пачки');
 });
+
+test('рабочая диктовка отделяет срок, объём и номер дома', async () => {
+  const [task] = await run('Уложить завтра три квадратных метра плитки, например, на варексе двадцать');
+  assert.deepEqual(task, {
+    type: 'add', title: 'Уложить плитку', due: '2026-11-19', time: null, object: 'Варексе, 20',
+    volume: '3 м²', folder: 'work', via: 'rules',
+  });
+  const [written] = await run('Завтра уложить 3,5 кв. м плитки на ул. Варекса, 20');
+  assert.equal(written.volume, '3,5 м²');
+  assert.equal(written.object, 'Варекса, 20');
+  const [floor] = await run('Завтра уложить плитку на полу 3 м2');
+  assert.equal(floor.object, null);
+  assert.equal(floor.title, 'Уложить плитку на полу');
+});
+
+test('прямое указание маршрута и времени, а также обычная домашняя задача', async () => {
+  const [timed] = await run('В календарь запиши уложить плитку завтра на Варексе 20 в 9 утра');
+  assert.equal(timed.title, 'Уложить плитку');
+  assert.equal(timed.time, '09:00');
+  assert.equal(timed.object, 'Варексе, 20');
+  assert.equal(timed.calendar, true);
+  const [unTimed] = await run('В календарь запиши купить хлеб');
+  assert.equal(unTimed.title, 'Купить хлеб');
+  assert.equal(unTimed.calendar, true);
+  const [local] = await run('Напомни уложить 3 м² плитки на Варексе 20 завтра, без календаря');
+  assert.equal(local.calendar, false);
+  assert.equal(local.time, null);
+  assert.equal((await run('Напомни купить хлеб завтра'))[0].calendar, true);
+  assert.equal((await run('Купи хлеб'))[0].folder, 'home');
+});

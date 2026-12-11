@@ -37,7 +37,8 @@ export const TOOLS = [
           title: { type: 'string', description: 'Короткая формулировка задачи, глагол в начале.' },
           due: { type: 'string', description: 'Дата ГГГГ-ММ-ДД. Только если срок назван явно.' },
           time: { type: 'string', description: 'Время ЧЧ:ММ. Только если названо явно.' },
-          object: { type: 'string', description: 'Объект/адрес/клиент, если назван.' },
+          object: { type: 'string', description: 'Названный адрес, номер дома, объект или клиент. Не включай в название задачи.' },
+          volume: { type: 'string', description: 'Названный объём работы вместе с единицей, например 3 м². Не включай в название задачи.' },
         },
         required: ['title'],
       },
@@ -64,6 +65,7 @@ export function systemPrompt(today) {
     `Сегодня ${today} (${wd}). Относительные даты считай от сегодня.`,
     'Одна заметка может содержать несколько задач — вызови create_task для каждой.',
     'Не выдумывай сроки, время, объекты, цифры и имена: если их нет в тексте, не передавай поле.',
+    'Для строительных работ отдельно выделяй объём с единицей измерения и адрес с номером дома, даже если перед ним нет слова «адрес».',
     'Если человек говорит, что что-то сделано, вызови complete_task.',
   ].join('\n');
 }
@@ -92,6 +94,7 @@ export function validateCommands(calls) {
         due: isISO(a.due) ? a.due : null,
         time: isValidTime(a.time) ? a.time : null,
         object: typeof a.object === 'string' && a.object.trim() ? a.object.trim().slice(0, 80) : null,
+        ...(typeof a.volume === 'string' && a.volume.trim() ? { volume: a.volume.trim().slice(0, 40) } : {}),
         via: 'ai',
       });
     } else if (c.name === 'complete_task') {

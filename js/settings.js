@@ -151,14 +151,18 @@ function importCopy() {
       ok: 'Заменить', danger: true,
     });
     if (!ok) return;
-    const before = JSON.stringify(ctx.state);
-    ctx.state = r.state;
-    ctx.state.settings.look.hasBg = before.includes('"hasBg":true'); // фото фона в копию не входит — остаётся своё
-    S.rollover(ctx.state, ctx.today());
-    save();
+    const before = ctx.state;
+    r.state.settings.look.hasBg = before.settings.look.hasBg;
+    S.rollover(r.state, ctx.today());
+    if (!ctx.persist(r.state)) { snackbar('Не удалось загрузить копию. Данные не заменены.'); return; }
     applyLook(ctx.state.settings.look);
     draw();
-    snackbar('Копия загружена', () => { ctx.state = S.migrate(JSON.parse(before)); save(); applyLook(ctx.state.settings.look); draw(); ctx.render(); });
+    snackbar('Копия загружена', () => {
+      if (!ctx.persist(before)) { snackbar('Не удалось отменить загрузку копии'); return; }
+      applyLook(ctx.state.settings.look);
+      draw();
+      ctx.render();
+    });
   });
   inp.click();
 }
@@ -206,8 +210,7 @@ function brainPage() {
   const saveKeyBtn = h('button.btn.small.primary', { type: 'button', onclick: async () => {
     const k = keyInput.value.trim();
     if (!k) { keyInput.focus(); return; }
-    ctx.secrets.apiKey = k;
-    ctx.saveSecrets();
+    if (!ctx.saveSecrets(k)) { snackbar('Не удалось сохранить ключ. Повторите попытку.'); return; }
     keyInput.value = '';
     snackbar(`Ключ сохранён: ${masked(k)}`);
     await refreshModels({ quiet: false });
@@ -219,7 +222,8 @@ function brainPage() {
       h('div.btn-row', {}, showBtn, pasteBtn, saveKeyBtn),
       ctx.secrets.apiKey ? h('div.btn-row', {}, h('button.btn.small.danger', { type: 'button', onclick: async () => {
         if (!(await confirmBox({ title: 'Удалить ключ?', text: 'ИИ перестанет работать, пока не вставите ключ снова.', ok: 'Удалить', danger: true }))) return;
-        ctx.secrets.apiKey = ''; ctx.saveSecrets(); draw();
+        if (!ctx.saveSecrets('')) { snackbar('Не удалось удалить ключ. Повторите попытку.'); return; }
+        draw();
       } }, 'Удалить ключ')) : null)));
 
   // 3) Провайдер
@@ -491,7 +495,7 @@ function connect() {
   signIn('').then(async () => {
     const ok = await confirmBox({
       title: 'Отправлять задачи в Календарь?',
-      text: 'В ваш Google Календарь будут уходить название задачи, объект, дата и время. Список задач целиком и ключ ИИ не отправляются.\nОтключить можно здесь же.',
+      text: 'В ваш Google Календарь будут уходить название задачи, объём, адрес или объект, дата и время. Список задач целиком и ключ ИИ не отправляются.\nОтключить можно здесь же.',
       ok: 'Включить', cancel: 'Не сейчас',
     });
     if (!ok) { await signOut(); draw(); return; }

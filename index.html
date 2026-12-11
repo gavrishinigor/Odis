@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик задач и заметок">
-  <meta name="odis-version" content="0.4.0">
+  <meta name="odis-version" content="0.4.1">
   <meta name="theme-color" content="#182629">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -94,10 +94,19 @@
         <label class="field"><span>Дата</span><input id="fDue" type="date" required></label>
         <label class="field"><span>Время</span><input id="fTime" type="time"></label>
       </div>
-      <label class="field"><span>Объект</span>
+      <label class="field"><span>Адрес или объект</span>
         <input id="fObject" type="text" maxlength="80" placeholder="Например, Ленина 5"></label>
+      <div class="field-row" id="taskDetails">
+        <label class="field"><span>Объём</span><input id="fVolume" type="text" maxlength="40" placeholder="Например, 3 м²"></label>
+        <label class="field"><span>Google Календарь</span><select id="fCalendar">
+          <option value="">По настройкам</option>
+          <option value="true">В Календарь</option>
+          <option value="false">Только в ODIS</option>
+        </select></label>
+      </div>
       <label class="field"><span>Папка</span><select id="fFolder"></select></label>
       <p class="sheet-note" id="sheetNote" hidden></p>
+      <p class="sheet-note" id="sheetError" role="alert" hidden>Не удалось сохранить изменения. Повторите попытку.</p>
       <div class="sheet-actions">
         <button type="button" class="btn danger" id="sheetDelete">Удалить</button>
         <button type="submit" class="btn primary" id="sheetSave">Сохранить</button>

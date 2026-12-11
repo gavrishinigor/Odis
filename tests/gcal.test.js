@@ -26,6 +26,7 @@ test('событие из задачи: со временем, на весь д�
   const timed = addTask(s, { title: 'Позвонить прорабу', due: '2026-11-19', time: '23:45', object: 'Ленина 5' }, NOW);
   const e = eventFromTask(timed, g, TZ);
   assert.equal(e.summary, 'Позвонить прорабу — Ленина 5');
+  assert.equal(e.location, 'Ленина 5');
   assert.deepEqual(e.start, { dateTime: '2026-11-19T23:45:00', timeZone: TZ });
   assert.deepEqual(e.end, { dateTime: '2026-11-20T00:15:00', timeZone: TZ }); // через полночь
   assert.deepEqual(e.reminders, { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] });
@@ -38,6 +39,51 @@ test('событие из задачи: со временем, на весь д�
   assert.deepEqual(a.reminders.overrides, [{ method: 'popup', minutes: 240 }]); // накануне в 20:00
   assert.deepEqual(eventFromTask(allDay, { ...g, allDayRemind: -1 }, TZ).reminders.overrides, []);
 });
+
+test('объём и адрес попадают в Календарь, выбор в карточке важнее общего режима', async () => {
+  const state = emptyState();
+  const task = addTask(state, { title: 'Уложить плитку', object: 'Варексе, 20', volume: '3 м²',
+    due: '2026-11-19', calendar: true }, NOW);
+  const api = fakeApi();
+  const options = { state, api, g: { ...g, syncAllDay: false }, timeZone: TZ };
+  await syncAll(options);
+  const event = api.events.get(task.calendarEventId);
+  assert.equal(event.summary, 'Уложить плитку — 3 м² — Варексе, 20');
+  assert.equal(event.location, 'Варексе, 20');
+  assert.match(event.description, /3 м²/);
+  assert.deepEqual(event.start, { date: '2026-11-19' });
+  assert.deepEqual(event.reminders.overrides, [{ method: 'popup', minutes: 240 }]);
+
+  updateTask(state, task.id, { volume: '4 м²' });
+  assert.equal((await syncAll(options)).patched, 1);
+  updateTask(state, task.id, { calendar: false });
+  assert.equal((await syncAll(options)).deleted, 1);
+  assert.equal(planFor(task, g), null);
+});
+
+for (const change of ['правка', 'удаление']) {
+  test(`${change} задачи во время создания события не теряется при замене состояния`, async () => {
+    let state = emptyState();
+    const task = addTask(state, { title: 'Уложить плитку', due: '2026-11-19', time: '09:00' }, NOW);
+    const api = fakeApi();
+    const insert = api.insert;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    api.insert = async (body) => { await gate; return insert(body); };
+    const run = () => syncAll({ state, getState: () => state, api, g, timeZone: TZ });
+    const sending = run();
+    state = structuredClone(state);
+    if (change === 'правка') updateTask(state, task.id, { time: '10:00' });
+    else removeTask(state, task.id);
+    release();
+    await sending;
+    assert.equal(pendingCount(state, g), 1);
+    await run();
+    assert.equal(pendingCount(state, g), 0);
+    if (change === 'правка') assert.equal(api.events.get('ev1').start.dateTime, '2026-11-19T10:00:00');
+    else assert.equal(api.events.size, 0);
+  });
+}
 
 test('выполненная: галочка в названии, без напоминаний; новых событий для выполненных не создаём', () => {
   const s = emptyState();

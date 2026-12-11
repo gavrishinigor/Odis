@@ -35,7 +35,7 @@ test('режим выключен / нет согласия / нет ключа 
 
 test('успешный разбор: несколько задач, мусор отбрасывается', async () => {
   const f = spyFetch(toolReply(
-    ['create_task', { title: 'Заказать плитку', due: '2026-11-21', object: 'Ленина 5' }],
+    ['create_task', { title: 'Заказать плитку', due: '2026-11-21', object: 'Ленина 5', volume: '3 м²' }],
     ['create_task', { title: 'Позвонить', due: 'послезавтра', time: '25:99' }],
     ['create_task', { title: '   ' }],
     ['complete_task', { query: 'клей' }],
@@ -44,6 +44,8 @@ test('успешный разбор: несколько задач, мусор �
   const r = await askBrain({ settings: settings({ enabled: true, consent: true }), secrets: KEY, text: 'длинная диктовка', today: TODAY, fetchImpl: f });
   assert.equal(r.ok, true);
   assert.equal(r.commands.length, 3);
+  assert.equal(r.commands[0].object, 'Ленина 5');
+  assert.equal(r.commands[0].volume, '3 м²');
   assert.equal(r.commands[1].due, null);
   assert.equal(r.commands[1].time, null);
   assert.equal(f.calls[0].url, 'https://api.proxyapi.ru/v1/chat/completions');

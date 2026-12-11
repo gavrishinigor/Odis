@@ -38,12 +38,15 @@ export async function runSync() {
   }
   running = true;
   try {
-    const r = await syncAll({ state: app.state, api: calendarApi({ getToken, calendarId: g.calendarId }), g, timeZone: timeZone() });
-    app.saveQuiet();
+    const r = await syncAll({ state: app.state, getState: () => app.state,
+      api: calendarApi({ getToken, calendarId: g.calendarId }), g: { ...g }, timeZone: timeZone() });
+    const saved = app.saveQuiet();
     status.authNeeded = r.authNeeded;
-    status.lastError = r.errors[0] || '';
+    status.lastError = !saved ? 'Изменения Календаря не удалось сохранить на устройстве' : r.errors[0] || '';
     status.lastSync = Date.now();
     status.last = r;
+    if ((r.inserted || r.patched || r.deleted) && pendingCount(app.state, app.state.settings.gcal)
+      && saved && !r.authNeeded && !r.errors.length) again = true;
     if (r.inserted || r.patched || r.deleted) app.render();
     return r;
   } finally {

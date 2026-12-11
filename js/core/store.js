@@ -37,6 +37,8 @@ DEFAULT_SETTINGS.look = { ...DEFAULT_LOOK };
 DEFAULT_SETTINGS.gcal = { ...DEFAULT_GCAL };
 
 const clampNum = (v, lo, hi, def) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, Math.round(+v))) : def);
+const volumeText = (value) => typeof value === 'string' ? value.trim().slice(0, 40) || null : null;
+const calendarChoice = (value) => typeof value === 'boolean' ? value : null;
 export function normalizeLook(raw) {
   const l = { ...DEFAULT_LOOK, ...(raw && typeof raw === 'object' ? raw : {}) };
   if (!THEMES.includes(l.theme)) l.theme = DEFAULT_LOOK.theme;
@@ -82,6 +84,8 @@ export function migrate(raw) {
       due: t.kind === 'note' ? null : isISO(t.due) ? t.due : toISO(new Date()),
       time: t.kind !== 'note' && isValidTime(t.time) ? t.time : null,
       object: typeof t.object === 'string' && t.object.trim() ? t.object.trim() : null,
+      volume: t.kind === 'note' ? null : volumeText(t.volume),
+      calendar: t.kind === 'note' ? null : calendarChoice(t.calendar),
       done: t.kind !== 'note' && Boolean(t.done),
       doneAt: t.kind !== 'note' && t.done ? t.doneAt || null : null,
       doneDay: t.kind !== 'note' && t.done ? t.doneDay || (t.doneAt ? String(t.doneAt).slice(0, 10) : null) : null,
@@ -124,6 +128,7 @@ export function load(storage) {
 }
 
 export function save(storage, state) {
+  if (storage.volatile) return false;
   try {
     storage.setItem(STATE_KEY, JSON.stringify(state));
     return true;
@@ -142,6 +147,7 @@ export function loadSecrets(storage) {
 }
 
 export function saveSecrets(storage, secrets) {
+  if (storage.volatile) return false;
   try {
     storage.setItem(SECRET_KEY, JSON.stringify({ apiKey: secrets.apiKey || '' }));
     return true;
@@ -174,6 +180,8 @@ export function addTask(state, fields, now = new Date()) {
     due: note ? null : isISO(fields.due) ? fields.due : toISO(now),
     time: !note && isValidTime(fields.time) ? fields.time : null,
     object: fields.object ? String(fields.object).trim().slice(0, 80) : null,
+    volume: note ? null : volumeText(fields.volume),
+    calendar: note ? null : calendarChoice(fields.calendar),
     done: false,
     doneAt: null,
     doneDay: null,
@@ -206,6 +214,8 @@ export function updateTask(state, id, patch) {
   if (!note && isISO(patch.due)) t.due = patch.due;
   if (!note && 'time' in patch) t.time = isValidTime(patch.time) ? patch.time : null;
   if ('object' in patch) t.object = patch.object ? String(patch.object).trim().slice(0, 80) : null;
+  if (!note && 'volume' in patch) t.volume = volumeText(patch.volume);
+  if (!note && 'calendar' in patch) t.calendar = calendarChoice(patch.calendar);
   if (validFolder(patch.folder)) t.folder = patch.folder;
   t.draft = false;
   return t;

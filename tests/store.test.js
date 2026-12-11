@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, addTask, setDone, rollover, todayOpen, todayDone, upcoming, history, migrate, load, save, applyCommands, removeTask, updateTask, exportBackup, importBackup, saveSecrets, loadSecrets } from '../js/core/store.js';
 
+test('копия переносит поля рабочей задачи, а временное хранилище не подтверждает запись', () => {
+  const state = emptyState();
+  const task = addTask(state, { title: 'Уложить плитку', object: 'Варексе, 20', volume: '3 м²', calendar: false });
+  assert.deepEqual(importBackup(exportBackup(state)).state.tasks[0], task);
+  const [old] = migrate({ tasks: [{ id: 'legacy', title: 'Плитка', object: 'Ленина 5' }] }).tasks;
+  assert.equal(old.id, 'legacy');
+  assert.equal(old.object, 'Ленина 5');
+  assert.equal(old.volume, null);
+  assert.equal(old.calendar, null);
+  const volatile = { volatile: true, setItem: () => assert.fail('временное хранилище') };
+  assert.equal(save(volatile, state), false);
+  assert.equal(saveSecrets(volatile, { apiKey: 'fixture' }), false);
+  assert.equal(save({ setItem() { throw new Error('quota'); } }, state), false);
+});
+
 const NOW = new Date(2026, 10, 18, 9, 0); // 18 ноября 2026
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v) }; };
 

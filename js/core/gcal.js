@@ -46,17 +46,18 @@ function plusMinutes(date, time, minutes) {
 
 // Нужна ли задаче запись в Календаре.
 export function wantsEvent(task, g) {
-  if (!task || task.kind === 'note' || task.draft || !isISO(task.due)) return false;
+  if (!task || task.kind === 'note' || task.draft || task.calendar === false || !isISO(task.due)) return false;
   if (task.done) return Boolean(task.calendarEventId); // выполненные не создаём, только помечаем уже созданные
-  if (!task.time && !g.syncAllDay) return false;
+  if (!task.time && !g.syncAllDay && task.calendar !== true) return false;
   return true;
 }
 
 export function eventFromTask(task, g, timeZone = 'Europe/Moscow') {
-  const title = task.object ? `${task.title} — ${task.object}` : task.title;
+  const title = [task.title, task.volume, task.object].filter(Boolean).join(' — ');
   const body = {
     summary: (task.done ? DONE_MARK : '') + title,
-    description: 'Задача из ODIS',
+    description: task.volume ? `Задача из ODIS\nОбъём: ${task.volume}` : 'Задача из ODIS',
+    location: task.object || '',
     extendedProperties: { private: { odisId: String(task.id) } },
   };
   if (task.time && isValidTime(task.time)) {
@@ -75,7 +76,9 @@ export function eventFromTask(task, g, timeZone = 'Europe/Moscow') {
 
 // Подпись того, что ушло в Календарь: если поменялась — событие надо обновить.
 export function signature(task, g) {
-  return JSON.stringify([task.title, task.object || '', task.due, task.time || '', Boolean(task.done), task.time ? g.remindMin : g.allDayRemind]);
+  const fields = [task.title, task.object || '', task.due, task.time || '', Boolean(task.done), task.time ? g.remindMin : g.allDayRemind];
+  if (task.volume) fields.push(task.volume);
+  return JSON.stringify(fields);
 }
 
 // Что сделать с задачей: 'insert' | 'patch' | 'delete' | null
@@ -133,12 +136,10 @@ export function calendarApi({ getToken, calendarId = 'primary', fetchImpl = glob
 // ---------- синхронизация ----------
 // Проходит по задачам и очереди удалений, меняет state (calendarEventId, calSig, calDeletes).
 // → {inserted, patched, deleted, errors[], authNeeded}
-export async function syncAll({ state, api, g, timeZone, limit = 50 }) {
+export async function syncAll({ state, getState = () => state, api, g, timeZone, limit = 50 }) {
   const out = { inserted: 0, patched: 0, deleted: 0, errors: [], authNeeded: false };
   if (!Array.isArray(state.calDeletes)) state.calDeletes = [];
-  // события, которые снова принадлежат задаче (после «Отменить»), не удаляем
-  const owned = new Set(state.tasks.map((t) => t.calendarEventId).filter(Boolean));
-  state.calDeletes = state.calDeletes.filter((id) => !owned.has(id));
+  const findTask = (id) => getState().tasks.find((task) => task.id === id);
 
   const stop = (e) => {
     if (e.status === 401) { out.authNeeded = true; return true; }
@@ -148,6 +149,13 @@ export async function syncAll({ state, api, g, timeZone, limit = 50 }) {
 
   let budget = limit;
   for (const id of [...state.calDeletes]) {
+    const current = getState();
+    if (!current.calDeletes.includes(id)) continue;
+    // Восстановленная задача могла снова привязаться к событию.
+    if (current.tasks.some((task) => task.calendarEventId === id)) {
+      current.calDeletes = current.calDeletes.filter((eventId) => eventId !== id);
+      continue;
+    }
     if (budget-- <= 0) return out;
     try {
       await api.remove(id);
@@ -156,38 +164,67 @@ export async function syncAll({ state, api, g, timeZone, limit = 50 }) {
       if (e.status !== 404 && e.status !== 410 && stop(e)) return out;
       if (e.status !== 404 && e.status !== 410) continue;
     }
-    state.calDeletes = state.calDeletes.filter((x) => x !== id);
+    const latest = getState();
+    latest.calDeletes = latest.calDeletes.filter((eventId) => eventId !== id);
+    // Если отмена удаления пришла уже после запроса DELETE, событие нужно создать заново.
+    const restored = latest.tasks.find((task) => task.calendarEventId === id);
+    if (restored) {
+      restored.calendarEventId = null;
+      restored.calSig = null;
+    }
   }
 
-  for (const task of state.tasks) {
+  const remember = (taskId, eventId, sentSignature) => {
+    const task = findTask(taskId);
+    if (task) {
+      task.calendarEventId = eventId;
+      task.calSig = sentSignature;
+    } else if (eventId && !getState().calDeletes.includes(eventId)) {
+      getState().calDeletes.push(eventId);
+    }
+  };
+  const insert = async (task) => {
+    const sentSignature = signature(task, g);
+    const ev = await api.insert(eventFromTask(task, g, timeZone));
+    if (!ev?.id) throw new CalendarError(502, 'Календарь не вернул идентификатор события');
+    remember(task.id, ev.id, sentSignature);
+    out.inserted += 1;
+  };
+
+  for (const id of getState().tasks.map((task) => task.id)) {
+    const task = findTask(id);
+    if (!task) continue;
     const op = planFor(task, g);
     if (!op) continue;
     if (budget-- <= 0) return out;
     try {
       if (op === 'insert') {
-        const ev = await api.insert(eventFromTask(task, g, timeZone));
-        task.calendarEventId = ev?.id || null;
-        task.calSig = signature(task, g);
-        out.inserted += 1;
+        await insert(task);
       } else if (op === 'patch') {
+        const eventId = task.calendarEventId;
+        const sentSignature = signature(task, g);
         try {
-          await api.patch(task.calendarEventId, eventFromTask(task, g, timeZone));
+          await api.patch(eventId, eventFromTask(task, g, timeZone));
+          remember(id, eventId, sentSignature);
           out.patched += 1;
         } catch (e) {
           if (e.status !== 404 && e.status !== 410) throw e;
           // событие удалили в Календаре руками — создаём заново (выполненную — не создаём)
-          task.calendarEventId = null;
-          if (!task.done) {
-            const ev = await api.insert(eventFromTask(task, g, timeZone));
-            task.calendarEventId = ev?.id || null;
-            out.inserted += 1;
+          const latest = findTask(id);
+          if (latest?.calendarEventId === eventId) {
+            latest.calendarEventId = null;
+            latest.calSig = null;
+            if (planFor(latest, g) === 'insert') await insert(latest);
           }
         }
-        task.calSig = signature(task, g);
       } else if (op === 'delete') {
-        try { await api.remove(task.calendarEventId); out.deleted += 1; } catch (e) { if (e.status !== 404 && e.status !== 410) throw e; }
-        task.calendarEventId = null;
-        task.calSig = null;
+        const eventId = task.calendarEventId;
+        try { await api.remove(eventId); out.deleted += 1; } catch (e) { if (e.status !== 404 && e.status !== 410) throw e; }
+        const latest = findTask(id);
+        if (latest?.calendarEventId === eventId) {
+          latest.calendarEventId = null;
+          latest.calSig = null;
+        }
       }
     } catch (e) {
       if (stop(e)) return out;

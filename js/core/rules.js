@@ -110,6 +110,48 @@ export function extractObject(s) {
   return { object: taken.join(' '), rest };
 }
 
+const ONES = ['ноль', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять',
+  'десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать',
+  'семнадцать', 'восемнадцать', 'девятнадцать'];
+const TENS = ['двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
+const HUNDREDS = ['сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
+const SMALL_NUMBER = `(?:(?:${TENS.join('|')})(?:\\s+(?:${ONES.slice(1, 10).join('|')}))?|${ONES.join('|')})`;
+const SPOKEN_NUMBER = `(?:(?:${HUNDREDS.join('|')})(?:\\s+${SMALL_NUMBER})?|${SMALL_NUMBER})`;
+
+function numberText(value) {
+  if (/^\d/u.test(value)) return value.replace('.', ',');
+  const total = value.toLowerCase().split(/\s+/).reduce((sum, word) => {
+    if (HUNDREDS.includes(word)) return sum + (HUNDREDS.indexOf(word) + 1) * 100;
+    if (TENS.includes(word)) return sum + (TENS.indexOf(word) + 2) * 10;
+    return sum + ONES.indexOf(word);
+  }, 0);
+  return String(total);
+}
+
+function extractArea(s) {
+  const m = s.match(re(`${B}(\\d+(?:[,.]\\d+)?|${SPOKEN_NUMBER})[ \\t]*(?:м[²2]|кв\\.?\\s*м\\.?|квадратн(?:ый|ых|ого|ые)\\s+метр(?:а|ов)?|квадрат(?:а|ов)?)${E}`));
+  return m ? { volume: `${numberText(m[1])} м²`, rest: cut(s, m) } : { volume: null, rest: s };
+}
+
+const WORK_LOCATION = re(`${B}(?:плитк\\p{L}*|затирк\\p{L}*|стяжк\\p{L}*|грунтовк\\p{L}*|смет\\p{L}*|замер\\p{L}*|штукатур\\p{L}*)${E}`);
+const ADDRESS_NAME = '[\\p{L}][\\p{L}-]+';
+const ADDRESS_NUMBER = `(?:\\d+[а-яa-z]?(?:[/\\-]\\d+[а-яa-z]?)?|${SPOKEN_NUMBER})`;
+const ADDRESS_END = `[, ]+(?:д(?:ом)?\\.?\\s+)?(${ADDRESS_NUMBER})(?=[\\s,.;]|$)(?:\\s*[, ]\\s*((?:корпус|корп\\.?|строение|стр\\.?|квартира|кв\\.?)\\s*\\d+[а-яa-z]?))?(?=[\\s,.;]|$)`;
+const MARKED_ADDRESS = re(`${B}(?:(?:на|по)\\s+адрес(?:у|е)?\\s*[:–—-]?\\s*|(?:на|по)\\s+)?(?:улиц[аеуы]|ул\\.|проспект[ае]?|пр-т|переул(?:ок|ке)|пер\\.|шоссе)\\s+(${ADDRESS_NAME}(?:\\s+${ADDRESS_NAME}){0,2}?)${ADDRESS_END}`);
+const EXPLICIT_ADDRESS = re(`${B}(?:(?:на|по)\\s+)?адрес(?:у|е)?\\s*[:–—-]?\\s*(${ADDRESS_NAME}(?:\\s+${ADDRESS_NAME}){0,2}?)${ADDRESS_END}`);
+const WORK_ADDRESS = re(`${B}(?:на|по)\\s+(${ADDRESS_NAME})${ADDRESS_END}[\\s,.;]*$`);
+const NON_ADDRESS = /^(?:объект\p{L}*|этаж\p{L}*|высот\p{L}*|глубин\p{L}*|площади|сумму|метр\p{L}*|раз|час\p{L}*|минут\p{L}*|процент\p{L}*|\p{L}{1,2})$/iu;
+
+function extractAddress(s) {
+  const m = s.match(MARKED_ADDRESS) || s.match(EXPLICIT_ADDRESS) || (WORK_LOCATION.test(s) && s.match(WORK_ADDRESS));
+  if (!m || NON_ADDRESS.test(m[1])) return extractObject(s);
+  const number = /^\d/u.test(m[2]) ? m[2] : numberText(m[2]);
+  return { object: `${capitalize(m[1])}, ${number}${m[3] ? ', ' + m[3] : ''}`, rest: cut(s, m) };
+}
+
+const CALENDAR_ROUTE = re(`${B}(?:(без\\s+(?:(?:google|гугл)\\s+)?календаря|не\\s+в\\s+(?:(?:google|гугл)\\s+)?календарь|только\\s+в\\s+odis)|в\\s+(?:(?:google|гугл)\\s+)?календарь)${E}`, 'giu');
+const REMINDER = re(`${B}(?:напомни(?:ть)?|напоминание)${E}`);
+
 // ---------- команды ----------
 const ADD_TRIGGER = re(
   '^(?:пожалуйста[, ]*)?(?:' +
@@ -119,7 +161,7 @@ const ADD_TRIGGER = re(
     '|' +
     `(?:мне\\s+)?(?:надо|нужно|необходимо|не\\s+забыть|не\\s+забудь)${E}\\s*[:,\\-–—]?\\s*` +
     '|' +
-    `(?:задача|дело)${E}\\s*[:,\\-–—]?\\s*` +
+    `(?:задача|дело|напоминание)${E}\\s*[:,\\-–—]?\\s*` +
     ')',
 );
 
@@ -161,17 +203,25 @@ export function parse(text, today, { assumeTask = false } = {}) {
   // 2) добавление
   const trig = s.match(ADD_TRIGGER);
   let body = trig ? s.slice(trig[0].length) : s;
+  const routes = [...body.matchAll(CALENDAR_ROUTE)];
+  if (routes.length) body = body.replace(CALENDAR_ROUTE, ' ').trim();
+  if (WORK_LOCATION.test(body)) body = body.replace(/(?:^|[,\s])например[,\s]+/giu, ' ');
   const t = extractTime(body);
   const d = extractDate(t.rest, today);
-  const o = extractObject(d.rest);
+  const area = extractArea(d.rest);
+  const o = extractAddress(area.rest);
   // «завтра вечером надо …»: команда может стоять после даты/времени
   let rest = o.rest;
   const late = trig ? null : rest.match(ADD_TRIGGER);
   if (late) rest = rest.slice(late[0].length);
+  if (area.volume) rest = rest.replace(/^(уложить|уложи|положить|положи|укладывать)\s+плитки(?!\p{L})/iu, '$1 плитку');
   const title = cleanTitle(rest);
-  const hasHint = assumeTask || Boolean(trig || late) || d.due !== null || t.time !== null;
+  const hasHint = assumeTask || Boolean(trig || late || routes.length || (area.volume && WORK_LOCATION.test(body))) || d.due !== null || t.time !== null;
   if (!hasHint || !title) return { type: 'unknown', text: s };
-  return { type: 'add', title, due: d.due || today, time: t.time, object: o.object, via: 'rules' };
+  const reminder = REMINDER.test(trig?.[0] || late?.[0] || '');
+  return { type: 'add', title, due: d.due || today, time: t.time, object: o.object,
+    ...(area.volume ? { volume: area.volume } : {}),
+    ...(routes.length || reminder ? { calendar: !routes.some((route) => route[1]) } : {}), via: 'rules' };
 }
 
 // Разбить длинную диктовку на фразы: по знакам препинания, переводам строк
@@ -179,9 +229,11 @@ export function parse(text, today, { assumeTask = false } = {}) {
 const TRIGGER_WORDS = '(?:надо|нужно|необходимо|напомни|добавь|запиши|создай|не\\s+забыть|не\\s+забудь)';
 const JOINERS = re(`\\s+(?:(?:и|а)\\s+)?(?:потом|затем|ещ[её]|а\\s+также|также|плюс)${E}\\s*(?:${TRIGGER_WORDS}${E}\\s*)?|\\s+(?:и|а)\\s+(?=${TRIGGER_WORDS}${E})|\\s+(?=${TRIGGER_WORDS}${E})`, 'giu');
 
+const SENTENCE_BREAK = re(`(?<=[.!?;])(?<!${B}(?:ул|пер|просп|кв|корп|стр|д|кв\\.\\sм)\\.)[ \\t]+|\\n+`);
+
 export function splitUtterance(text) {
   return String(text || '')
-    .split(/(?<=[.!?;])\s+|\n+/u)
+    .split(SENTENCE_BREAK)
     .map((p) => p.trim())
     .filter(Boolean);
 }
@@ -198,8 +250,9 @@ export function splitDictation(text) {
     // кусок только из даты/времени («завтра вечером») приклеиваем к следующему
     const merged = [];
     for (let i = 0; i < pieces.length; i++) {
-      const onlyWhen = !extractDate(extractTime(pieces[i]).rest, '2000-01-01').rest.replace(/[^\p{L}\d]/gu, '');
-      if (onlyWhen && i < pieces.length - 1) pieces[i + 1] = `${pieces[i]} ${pieces[i + 1]}`;
+      const withoutRoute = pieces[i].replace(CALENDAR_ROUTE, '');
+      const onlyContext = !extractDate(extractTime(withoutRoute).rest, '2000-01-01').rest.replace(/[^\p{L}\d]/gu, '');
+      if (onlyContext && i < pieces.length - 1) pieces[i + 1] = `${pieces[i]} ${pieces[i + 1]}`;
       else merged.push(pieces[i]);
     }
     if (merged.length <= 1) { out.push({ text: merged[0] || sentence, assumeTask: false }); continue; }
