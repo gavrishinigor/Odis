@@ -1,7 +1,7 @@
 // Оркестратор: фраза → правила → (если не поняли) ИИ → команды. Без ИИ/сети — «черновик» с сырым текстом.
 import { parse, splitDictation } from './rules.js';
 import { askBrain, brainReady } from './brain.js';
-import { actionPhrase, inferFolder, notePhrase, parseNote, splitActions, takeFolder } from './folders.js';
+import { actionPhrase, inferFolder, parseNote, splitActions, takeFolder } from './folders.js';
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
@@ -10,9 +10,11 @@ export async function interpret({ text, today, settings, secrets, fetchImpl }) {
   const commands = [];
   const unknown = [];
   const phrase = String(text || '').trim();
-  const pieces = notePhrase(phrase) ? [{ text: phrase }] : splitDictation(phrase);
+  const wholeNote = parseNote(phrase, today);
+  if (wholeNote) return { commands: [wholeNote], usedBrain: false, brainError: null };
+  const pieces = splitDictation(phrase);
   for (const piece of pieces) {
-    const note = parseNote(piece.text);
+    const note = parseNote(piece.text, today);
     if (note) { commands.push(note); continue; }
     for (const part of splitActions(piece.text)) {
       const { text: body, folder } = takeFolder(part);

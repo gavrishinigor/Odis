@@ -17,7 +17,8 @@ export function normalize(text) {
   return s;
 }
 
-function cut(s, match) {
+function cut(s, match, leading = false) {
+  if (leading) return s.slice(match[0].length).trimStart();
   return (s.slice(0, match.index) + ' ' + s.slice(match.index + match[0].length)).replace(/\s+/g, ' ').trim();
 }
 
@@ -25,13 +26,14 @@ function cut(s, match) {
 const CLOCK_WORDS = { час: 1, один: 1, два: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12 };
 const CLOCK_HOUR = `(?:\\d{1,2}|${Object.keys(CLOCK_WORDS).join('|')})`;
 const clockHour = (word) => CLOCK_WORDS[word.toLowerCase()] ?? Number(word);
-export function extractTime(s) {
-  let m = s.match(re(`${B}(?:в|к|до|около)\\s+(\\d{1,2})[:.](\\d{2})${E}`));
+export function extractTime(s, { leading = false } = {}) {
+  const start = leading ? '^' : B;
+  let m = s.match(re(`${start}(?:в|к|до|около)\\s+(\\d{1,2})[:.](\\d{2})${E}`));
   if (m) {
     const h = +m[1], min = +m[2];
-    if (h <= 23 && min <= 59) return { time: `${pad(h)}:${pad(min)}`, rest: cut(s, m) };
+    if (h <= 23 && min <= 59) return { time: `${pad(h)}:${pad(min)}`, rest: cut(s, m, leading) };
   }
-  m = s.match(re(`${B}(?:в|к)\\s+(${CLOCK_HOUR})\\s*(?:час(?:а|ов)?\\s*)?(утра|дня|вечера|ночи)${E}`));
+  m = s.match(re(`${start}(?:в|к)\\s+(${CLOCK_HOUR})\\s*(?:час(?:а|ов)?\\s*)?(утра|дня|вечера|ночи)${E}`));
   if (m) {
     let h = clockHour(m[1]);
     const part = m[2].toLowerCase();
@@ -40,47 +42,53 @@ export function extractTime(s) {
       else if (part === 'дня') h = h < 12 ? h + 12 : h;
       else if (part === 'вечера') h = h < 12 ? h + 12 : h;
       else if (part === 'ночи') h = h === 12 ? 0 : h >= 10 ? h + 12 : h;
-      return { time: `${pad(h)}:00`, rest: cut(s, m) };
+      return { time: `${pad(h)}:00`, rest: cut(s, m, leading) };
     }
   }
-  m = s.match(re(`${B}(?:в|к)\\s+(${CLOCK_HOUR})\\s+час(?:а|ов)?${E}`));
-  if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m) };
+  m = s.match(re(`${start}(?:в|к)\\s+(${CLOCK_HOUR})\\s+час(?:а|ов)?${E}`));
+  if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m, leading) };
   // «утром / днём / вечером» без часа: из названия убираем, время не выдумываем
-  m = s.match(re(`${B}(?:с\\s+)?(?:утром|днем|вечером|ночью|с\\s+утра)${E}`));
-  if (m) return { time: null, rest: cut(s, m) };
+  if (leading) {
+    m = s.match(re(`^(?:в|к)\\s+(${CLOCK_HOUR})(?=\\s*[:,;—–]|\\s*$)`));
+    if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m, leading) };
+    return { time: null, rest: s };
+  }
+  m = s.match(re(`${start}(?:с\\s+)?(?:утром|днем|вечером|ночью|с\\s+утра)${E}`));
+  if (m) return { time: null, rest: cut(s, m, leading) };
   return { time: null, rest: s };
 }
 
 // ---------- дата ----------
-export function extractDate(s, today) {
+export function extractDate(s, today, { leading = false } = {}) {
+  const start = leading ? '^' : B;
   const pre = '(?:(?:на|к|до|в|во)\\s+)?';
   let m;
-  if ((m = s.match(re(`${B}${pre}послезавтра${E}`)))) return { due: addDays(today, 2), rest: cut(s, m) };
-  if ((m = s.match(re(`${B}${pre}завтра(?:шн(?:ий|юю|его))?${E}`)))) return { due: addDays(today, 1), rest: cut(s, m) };
-  if ((m = s.match(re(`${B}${pre}сегодня(?:шн(?:ий|юю|его))?${E}`)))) return { due: today, rest: cut(s, m) };
-  if ((m = s.match(re(`${B}через\\s+(\\d{1,3})\\s+(?:дн(?:я|ей)|день)${E}`)))) return { due: addDays(today, +m[1]), rest: cut(s, m) };
-  if ((m = s.match(re(`${B}через\\s+(\\d{1,2})\\s+недел(?:ю|и|ь)${E}`)))) return { due: addDays(today, 7 * +m[1]), rest: cut(s, m) };
-  if ((m = s.match(re(`${B}через\\s+неделю${E}`)))) return { due: addDays(today, 7), rest: cut(s, m) };
+  if ((m = s.match(re(`${start}${pre}послезавтра${E}`)))) return { due: addDays(today, 2), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}${pre}завтра(?:шн(?:ий|юю|его))?${E}`)))) return { due: addDays(today, 1), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}${pre}сегодня(?:шн(?:ий|юю|его))?${E}`)))) return { due: today, rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}через\\s+(\\d{1,3})\\s+(?:дн(?:я|ей)|день)${E}`)))) return { due: addDays(today, +m[1]), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}через\\s+(\\d{1,2})\\s+недел(?:ю|и|ь)${E}`)))) return { due: addDays(today, 7 * +m[1]), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}через\\s+неделю${E}`)))) return { due: addDays(today, 7), rest: cut(s, m, leading) };
 
   const months = Object.keys(MONTHS).join('|');
-  if ((m = s.match(re(`${B}${pre}(\\d{1,2})\\s+(${months})${E}`)))) {
+  if ((m = s.match(re(`${start}${pre}(\\d{1,2})\\s+(${months})${E}`)))) {
     const day = +m[1], mon = MONTHS[m[2].toLowerCase()];
     const t = fromISO(today);
     let y = t.getFullYear();
     let cand = new Date(y, mon, day);
     if (cand.getMonth() === mon && cand.getDate() === day) {
       if (toISO(cand) < today) cand = new Date(y + 1, mon, day);
-      return { due: toISO(cand), rest: cut(s, m) };
+      return { due: toISO(cand), rest: cut(s, m, leading) };
     }
   }
 
-  const wdRe = re(`${B}(?:(?:в|во|на|к|до)\\s+)?(понедельник[ау]?|вторник[ау]?|сред[уаые]|четверг[ау]?|пятниц[уаые]|суббот[уаые]|воскресень[еяю])${E}`);
+  const wdRe = re(`${start}${pre}(?:(?:ближайш(?:ий|ую|ее)|следующ(?:ий|ую|ее))\\s+)?(понедельник[ау]?|вторник[ау]?|сред[уаые]|четверг[ау]?|пятниц[уаые]|суббот[уаые]|воскресень[еяю])${E}`);
   if ((m = s.match(wdRe))) {
     const word = m[1].toLowerCase();
     const target = WD_STEMS.find(([stem]) => word.startsWith(stem))[1];
     let delta = (target - weekday(today) + 7) % 7;
     if (delta === 0) delta = 7;
-    return { due: addDays(today, delta), rest: cut(s, m) };
+    return { due: addDays(today, delta), rest: cut(s, m, leading) };
   }
   return { due: null, rest: s };
 }

@@ -79,7 +79,7 @@ let midnightTimer = null;
 function checkDay() {
   const t = app.today();
   let moved;
-  if (app.state.lastDay !== t || app.state.tasks.some((task) => !task.done && task.due && task.due < t)) {
+  if (app.state.lastDay !== t || app.state.tasks.some((task) => task.kind !== 'note' && !task.done && task.due < t)) {
     const saved = commitTasks((next) => { moved = S.rollover(next, t); });
     if (saved && moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'задача', 'задачи', 'задач')}`);
   }
@@ -205,7 +205,7 @@ function card(task, t, { folder = false } = {}) {
   const meta = [];
   const note = task.kind === 'note';
   if (task.time) meta.push(chip('clock', task.time));
-  if (!note && folder) meta.push(chip('cal', formatRelative(task.due, t)));
+  if (task.due && folder) meta.push(chip('cal', formatRelative(task.due, t)));
   if (!folder && validFolder(task.folder)) meta.push(chip(null, FOLDERS[task.folder]));
   if (task.object) meta.push(chip('pin', task.object));
   if (task.volume) meta.push(chip(null, task.volume));
@@ -253,14 +253,15 @@ function openSheet(id) {
   $('sheetTitle').textContent = isNote ? 'Заметка' : 'Задача';
   $('fTitle').maxLength = isNote ? 2000 : 200;
   $('fTitle').value = task.title;
-  $('scheduleFields').hidden = isNote;
-  $('fDue').disabled = $('fTime').disabled = isNote;
+  $('fDue').required = !isNote;
   $('fDue').value = task.due || '';
   $('fTime').value = task.time || '';
   $('fObject').value = task.object || '';
-  $('taskDetails').hidden = isNote;
+  $('fVolume').closest('label').hidden = isNote;
+  $('taskDetails').classList.toggle('field-row', !isNote);
   $('fVolume').value = task.volume || '';
   $('fCalendar').value = task.calendar === null ? '' : String(task.calendar);
+  updateNoteSchedule();
   $('sheetError').hidden = true;
   $('fFolder').value = task.folder || 'inbox';
   const note = $('sheetNote');
@@ -283,6 +284,14 @@ function closeSheet() {
   sheetId = null;
 }
 $('sheetScrim').addEventListener('click', closeSheet);
+$('fDue').addEventListener('input', updateNoteSchedule);
+
+function updateNoteSchedule() {
+  const unscheduled = !$('fDue').required && !$('fDue').value;
+  $('fTime').disabled = unscheduled;
+  $('fCalendar').disabled = unscheduled;
+}
+
 $('sheetForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const title = $('fTitle').value.trim();
@@ -386,15 +395,23 @@ async function handleText(text, source) {
     let res;
     if (!commitTasks((next) => { res = S.applyCommands(next, r.commands.map((c) => ({ ...c, source }))); })) return false;
     const folders = new Set(res.added.map((x) => x.folder));
-    if (folders.size === 1) go(viewForFolder(res.added[0].folder));
+    const single = res.added.length === 1 ? res.added[0] : null;
+    const t = app.today();
+    const scheduledNote = single?.kind === 'note' && single.due;
+    if (scheduledNote && single.due >= t) go(single.due === t ? 'today' : 'soon');
+    else if (folders.size === 1) go(viewForFolder(res.added[0].folder));
     else if (folders.size > 1) go('home');
     else render();
     const parts = [];
-    if (res.added.length === 1) parts.push(`Сохранено в «${FOLDERS[res.added[0].folder]}»: ${res.added[0].title.slice(0, 100)}`);
+    if (single) parts.push(`Сохранено в «${FOLDERS[single.folder]}»: ${single.title.slice(0, 100)}`);
     else if (res.added.length > 1) parts.push(`Сохранено: ${res.added.length} · ${[...folders].map((id) => FOLDERS[id]).join(', ')}`);
     if (res.done.length) parts.push(res.done.length === 1 ? `Выполнено: ${res.done[0].title}` : `Выполнено: ${res.done.length}`);
     if (res.notFound.length) parts.push(`Не нашёл: ${res.notFound.join(', ')}`);
     if (res.ambiguous.length) parts.push(`Уточните, какую: ${res.ambiguous.join(', ')}`);
+    if (scheduledNote) {
+      parts.push(`${formatRelative(single.due, t)}, ${single.time}`);
+      if (single.calendar !== false && !app.state.settings.gcal.enabled) parts.push('Google Календарь отключён');
+    }
     const changed = res.added.length || res.done.length;
     snackbar(parts.join(' · ') || 'Ничего не понял', changed ? () => restore(snap) : null, 6000);
     if (r.brainError && r.brainError.reason !== 'off') {

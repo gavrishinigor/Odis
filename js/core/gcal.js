@@ -46,17 +46,19 @@ function plusMinutes(date, time, minutes) {
 
 // Нужна ли задаче запись в Календаре.
 export function wantsEvent(task, g) {
-  if (!task || task.kind === 'note' || task.draft || task.calendar === false || !isISO(task.due)) return false;
+  if (!task || task.draft || task.calendar === false || !isISO(task.due)) return false;
   if (task.done) return Boolean(task.calendarEventId); // выполненные не создаём, только помечаем уже созданные
   if (!task.time && !g.syncAllDay && task.calendar !== true) return false;
   return true;
 }
 
 export function eventFromTask(task, g, timeZone = 'Europe/Moscow') {
-  const title = [task.title, task.volume, task.object].filter(Boolean).join(' — ');
+  const note = task.kind === 'note';
+  const title = [note ? task.title.split('\n')[0].slice(0, 120) : task.title, task.volume, task.object].filter(Boolean).join(' — ');
   const body = {
     summary: (task.done ? DONE_MARK : '') + title,
-    description: task.volume ? `Задача из ODIS\nОбъём: ${task.volume}` : 'Задача из ODIS',
+    description: note ? `Заметка из ODIS\n${task.title}`
+      : task.volume ? `Задача из ODIS\nОбъём: ${task.volume}` : 'Задача из ODIS',
     location: task.object || '',
     extendedProperties: { private: { odisId: String(task.id) } },
   };
