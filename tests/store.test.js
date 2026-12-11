@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, addTask, setDone, rollover, todayOpen, todayDone, upcoming, history, migrate, load, save, applyCommands, removeTask, updateTask, exportBackup, importBackup, saveSecrets, loadSecrets } from '../js/core/store.js';
+import { emptyState, addTask, setDone, rollover, todayOpen, todayDone, upcoming, plannedByDate, history, migrate, load, save, applyCommands, removeTask, updateTask, exportBackup, importBackup, saveSecrets, loadSecrets } from '../js/core/store.js';
+
+test('счётчик и список дня используют одни записи и сортируют их по времени', () => {
+  const state = emptyState();
+  const saturday = '2026-12-12';
+  const untimed = addTask(state, { title: 'Купить клей', due: saturday });
+  addTask(state, { title: 'Идея без даты', kind: 'note' });
+  const late = addTask(state, { title: 'Проверить накладную', kind: 'note', due: saturday, time: '14:00' });
+  const early = addTask(state, { title: 'Заехать на объект', due: saturday, time: '09:00' });
+  const done = addTask(state, { title: 'Отправить смету', due: saturday });
+  setDone(state, done.id, true);
+  const sunday = addTask(state, { title: 'Позвонить заказчику', due: '2026-12-13' });
+  assert.deepEqual(plannedByDate(state).get(saturday), [early, late, untimed]);
+  assert.deepEqual(plannedByDate(state).get(sunday.due), [sunday]);
+  assert.equal(plannedByDate(state).size, 2);
+  setDone(state, early.id, true);
+  assert.deepEqual(plannedByDate(state).get(saturday), [late, untimed]);
+});
 
 test('копия переносит поля рабочей задачи, а временное хранилище не подтверждает запись', () => {
   const state = emptyState();

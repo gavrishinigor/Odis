@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик задач и заметок">
-  <meta name="odis-version" content="0.4.2">
+  <meta name="odis-version" content="0.5.0">
   <meta name="theme-color" content="#182629">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -50,6 +50,22 @@
       <section class="view" id="view-soon" data-view="soon" aria-label="Скоро" hidden></section>
       <section class="view" id="view-done" data-view="done" aria-label="Готово" hidden></section>
       <section class="view" id="view-folder" data-view="folder" aria-label="Папка" hidden></section>
+      <section class="view month-view" id="view-month" data-view="month" aria-labelledby="topTitle" hidden>
+        <div class="month-panel">
+          <div class="month-bar">
+            <h2 id="monthTitle" aria-live="polite"></h2>
+            <button type="button" class="month-today" id="monthToday">Сегодня</button>
+            <button type="button" class="month-arrow" id="monthPrev" aria-label="Предыдущий месяц">‹</button>
+            <button type="button" class="month-arrow" id="monthNext" aria-label="Следующий месяц">›</button>
+          </div>
+          <div class="month-weekdays" aria-hidden="true">
+            <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+          </div>
+          <div class="month-grid" id="monthDays" role="group" aria-labelledby="monthTitle"></div>
+        </div>
+        <h2 class="month-day-title" id="monthDayTitle" aria-live="polite"></h2>
+        <div id="monthAgenda" role="region" aria-labelledby="monthDayTitle"></div>
+      </section>
     </main>
 
     <footer class="quick-dock" id="dock">

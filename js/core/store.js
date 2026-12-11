@@ -237,6 +237,17 @@ export function removeTask(state, id) {
 
 const byTime = (a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || (a.createdAt || '').localeCompare(b.createdAt || '');
 
+export function plannedByDate(state) {
+  const days = new Map();
+  for (const item of state.tasks) {
+    if (item.done || !item.due) continue;
+    if (!days.has(item.due)) days.set(item.due, []);
+    days.get(item.due).push(item);
+  }
+  for (const items of days.values()) items.sort(byTime);
+  return days;
+}
+
 export function todayOpen(state, today) {
   return state.tasks.filter((t) => !t.done && t.due && (t.kind === 'note' ? t.due === today : t.due <= today)).sort(byTime);
 }

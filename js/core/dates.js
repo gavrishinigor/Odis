@@ -24,6 +24,30 @@ export function addDays(iso, n) {
   return toISO(d);
 }
 
+export function shiftMonth(iso, offset) {
+  const date = fromISO(iso);
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + offset);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, last));
+  return toISO(date);
+}
+
+export function monthGrid(iso) {
+  const date = fromISO(iso);
+  date.setDate(1);
+  const leading = (date.getDay() + 6) % 7;
+  const days = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const cells = Math.ceil((leading + days) / 7) * 7;
+  return Array.from({ length: cells }, (_, cell) => {
+    const day = cell - leading + 1;
+    if (day < 1 || day > days) return null;
+    date.setDate(day);
+    return toISO(date);
+  });
+}
+
 // a − b в днях
 export function diffDays(a, b) {
   const [ya, ma, da] = a.split('-').map(Number);

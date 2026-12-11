@@ -1,6 +1,6 @@
 // ODIS — главная с папками, план и быстрый ввод задач и заметок.
 import * as S from './core/store.js';
-import { toISO, formatRelative } from './core/dates.js';
+import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
 import { interpret } from './core/assistant.js';
 import { brainReady, REASON_TEXT } from './core/brain.js';
 import { Recorder, transcribe, voiceSupported, micErrorText } from './voice.js';
@@ -96,17 +96,18 @@ function render() {
   const { view } = app;
   const home = view === 'home';
   const folder = folderForView(view);
-  $('app').dataset.screen = home ? 'home' : 'detail';
+  $('app').dataset.screen = home || view === 'month' ? view : 'detail';
   $('homeView').hidden = !home;
   $('dayLayer').hidden = !home;
   $('detailHead').hidden = home;
-  $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово' }[view] || '';
+  $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово', month: 'Календарь' }[view] || '';
   for (const sec of document.querySelectorAll('.view')) sec.hidden = sec.dataset.view !== (folder ? 'folder' : view);
   if (home) renderHome(t);
   else if (folder) renderFolder(folder, t);
   else if (view === 'today') renderToday(S.todayOpen(app.state, t), S.todayDone(app.state, t), t);
   else if (view === 'soon') renderSoon(S.upcoming(app.state, t), t);
   else if (view === 'done') renderDone(S.todayDone(app.state, t), t);
+  else if (view === 'month') renderMonth(t);
 }
 
 const folderForView = (view) => view === 'inbox' ? 'inbox' : view.startsWith('folder-') && validFolder(view.slice(7)) ? view.slice(7) : null;
@@ -117,7 +118,8 @@ function renderHome(t) {
   const inbox = app.state.tasks.filter((item) => item.folder === 'inbox' && !item.done).length;
   const button = (view, title, icon, n = 0) => h('button.route', { type: 'button', dataset: { route: view } },
     svg(icon), h('span.route-label', {}, title), n ? h('span.route-count', { 'aria-label': `Записей: ${n}` }, n) : null);
-  $('planRoutes').replaceChildren(button('today', 'Сегодня', 'cal', open.length), button('soon', 'Ближайшие дни', 'clock'), button('inbox', FOLDERS.inbox, 'inbox', inbox));
+  $('planRoutes').replaceChildren(button('today', 'Сегодня', 'cal', open.length), button('soon', 'Ближайшие дни', 'clock'),
+    button('month', 'Календарь', 'cal'), button('inbox', FOLDERS.inbox, 'inbox', inbox));
   $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).filter(([id]) => id !== 'inbox').map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
   const times = open.filter((item) => item.time).slice(0, 3);
   $('dayLayer').replaceChildren(h('p', {}, 'Сегодня'), ...times.map((item) => h('div', {}, h('span', {}, item.title), h('time', { datetime: item.time }, item.time))));
@@ -186,6 +188,57 @@ function renderDone(doneToday, t) {
     h('ul.list', { role: 'list' }, g.tasks.map((x) => card(x, t))),
   ]));
 }
+
+const monthFormat = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
+const dayFormat = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
+let selectedDate = null;
+
+function renderMonth(today) {
+  selectedDate ??= today;
+  const days = S.plannedByDate(app.state);
+  const grid = $('monthDays');
+  const focused = grid.contains(document.activeElement);
+  const monthTitle = capitalize(monthFormat.format(fromISO(selectedDate)).replace(/\s+г\.$/u, ''));
+  if ($('monthTitle').textContent !== monthTitle) $('monthTitle').textContent = monthTitle;
+  grid.replaceChildren(...monthGrid(selectedDate).map((date) => {
+    if (!date) return h('span.month-blank', { 'aria-hidden': 'true' });
+    const count = days.get(date)?.length || 0;
+    return h('button.month-day', {
+      type: 'button', dataset: { date }, tabindex: date === selectedDate ? 0 : -1,
+      'aria-pressed': String(date === selectedDate), 'aria-current': date === today ? 'date' : null,
+      'aria-label': `${dayFormat.format(fromISO(date))}, ${count} ${plural(count, 'запись', 'записи', 'записей')}`,
+    }, h('span.month-number', {}, Number(date.slice(-2))), h('span.month-count', { 'aria-hidden': 'true' }, count || ''));
+  }));
+  const title = capitalize(dayFormat.format(fromISO(selectedDate)));
+  if ($('monthDayTitle').textContent !== title) $('monthDayTitle').textContent = title;
+  const items = days.get(selectedDate);
+  $('monthAgenda').replaceChildren(items
+    ? h('ul.list', { role: 'list' }, items.map((item) => card(item, today)))
+    : h('p.month-empty', {}, 'На этот день ничего не запланировано'));
+  if (focused) grid.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+}
+
+function selectDay(date, focus = false) {
+  selectedDate = date;
+  renderMonth(app.today());
+  if (focus) $('monthDays').querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+}
+
+$('monthToday').addEventListener('click', () => selectDay(app.today()));
+$('monthPrev').addEventListener('click', () => selectDay(shiftMonth(selectedDate, -1)));
+$('monthNext').addEventListener('click', () => selectDay(shiftMonth(selectedDate, 1)));
+$('monthDays').addEventListener('click', (event) => {
+  const date = event.target.closest('button[data-date]')?.dataset.date;
+  if (date) selectDay(date, true);
+});
+$('monthDays').addEventListener('keydown', (event) => {
+  if (!event.target.matches('button[data-date]')) return;
+  const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+  if (!offset) return;
+  event.preventDefault();
+  selectDay(addDays(selectedDate, offset), true);
+});
 
 function emptyState([title, text]) {
   return h('div.empty.glass', {},
@@ -318,10 +371,18 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 
 // Ключ `home` занят главной; папка «Дом» хранится и открывается как `folder-home`.
 function go(view) {
+  const previous = app.view;
   app.view = view;
   render();
   window.scrollTo({ top: 0 });
   $(view === 'home' ? 'homeTitle' : 'topTitle').focus({ preventScroll: true });
+  if ((previous === 'home' && view === 'month' || previous === 'month' && view === 'home')
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $(view === 'month' ? 'view-month' : 'homeView').animate?.([
+      { transform: `translateX(${view === 'month' ? 18 : -18}px)`, opacity: 0.6 },
+      { transform: 'translateX(0)', opacity: 1 },
+    ], { duration: 180, easing: 'ease-out' });
+  }
 }
 $('homeView').addEventListener('click', (e) => {
   const route = e.target.closest('button[data-route]')?.dataset.route;
@@ -329,6 +390,46 @@ $('homeView').addEventListener('click', (e) => {
 });
 $('goHome').addEventListener('click', () => go('home'));
 $('fFolder').replaceChildren(...Object.entries(FOLDERS).map(([id, name]) => h('option', { value: id }, name)));
+
+// Свайп переключает только главную и календарь, включая жест, начатый поверх кнопки дня.
+let swipe = null;
+const swipeSurface = $('app');
+const swipeRatio = 1.25;
+const swipeDistance = 44;
+swipeSurface.addEventListener('touchstart', (event) => {
+  swipe = null;
+  if (event.touches.length !== 1 || !['home', 'month'].includes(app.view)
+    || !$('captureMenu').hidden || !$('settingsMenu').hidden
+    || event.target.closest('#dock, .settings-anchor, input, textarea, select')) return;
+  const touch = event.touches[0];
+  swipe = { x: touch.clientX, y: touch.clientY, id: touch.identifier, view: app.view, horizontal: false };
+}, { passive: true });
+
+swipeSurface.addEventListener('touchmove', (event) => {
+  if (!swipe) return;
+  const touch = event.touches[0];
+  if (event.touches.length !== 1 || touch.identifier !== swipe.id) { swipe = null; return; }
+  const dx = (touch.clientX - swipe.x) * (swipe.view === 'home' ? -1 : 1);
+  const dy = Math.abs(touch.clientY - swipe.y);
+  if (!swipe.horizontal && dy > 12 && dy >= Math.abs(dx)) { swipe = null; return; }
+  if (dx > 12 && dx > swipeRatio * dy) swipe.horizontal = true;
+  if (swipe.horizontal && event.cancelable) event.preventDefault();
+}, { passive: false });
+
+swipeSurface.addEventListener('touchend', (event) => {
+  const start = swipe;
+  swipe = null;
+  if (!start || event.touches.length || app.view !== start.view) return;
+  const touch = Array.from(event.changedTouches).find((item) => item.identifier === start.id);
+  if (!touch) return;
+  const advance = start.view === 'home';
+  const dx = (touch.clientX - start.x) * (advance ? -1 : 1);
+  const dy = Math.abs(touch.clientY - start.y);
+  if (dx < swipeDistance || dx < swipeRatio * dy) return;
+  if (event.cancelable) event.preventDefault();
+  go(advance ? 'month' : 'home');
+}, { passive: false });
+swipeSurface.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
 
 // ---------- ввод текста и голос ----------
 const input = $('dockInput');
