@@ -6,7 +6,7 @@ test('счётчик и список дня используют одни зап
   const state = emptyState();
   const saturday = '2026-12-12';
   const untimed = addTask(state, { title: 'Купить клей', due: saturday });
-  addTask(state, { title: 'Идея без даты', kind: 'note' });
+  const ordinary = addTask(state, { title: 'Идея без даты', kind: 'note' }, new Date(2026, 11, 11, 12));
   const late = addTask(state, { title: 'Проверить накладную', kind: 'note', due: saturday, time: '14:00' });
   const early = addTask(state, { title: 'Заехать на объект', due: saturday, time: '09:00' });
   const done = addTask(state, { title: 'Отправить смету', due: saturday });
@@ -14,7 +14,8 @@ test('счётчик и список дня используют одни зап
   const sunday = addTask(state, { title: 'Позвонить заказчику', due: '2026-12-13' });
   assert.deepEqual(plannedByDate(state).get(saturday), [early, late, untimed]);
   assert.deepEqual(plannedByDate(state).get(sunday.due), [sunday]);
-  assert.equal(plannedByDate(state).size, 2);
+  assert.deepEqual(plannedByDate(state).get('2026-12-11'), [ordinary]);
+  assert.equal(plannedByDate(state).size, 3);
   setDone(state, early.id, true);
   assert.deepEqual(plannedByDate(state).get(saturday), [late, untimed]);
 });

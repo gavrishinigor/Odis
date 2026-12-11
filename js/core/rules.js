@@ -1,6 +1,6 @@
 // Локальные правила разбора русской речи: мгновенно, бесплатно, офлайн.
 // То, что правила не поняли, уходит в ИИ (если он включён).
-import { addDays, fromISO, toISO, weekday, pad } from './dates.js';
+import { addDays, fromISO, isISO, toISO, weekday, pad } from './dates.js';
 
 // \b не работает с кириллицей, поэтому свои границы слов.
 const B = '(?<![\\p{L}\\d])';
@@ -63,6 +63,9 @@ export function extractDate(s, today, { leading = false } = {}) {
   const start = leading ? '^' : B;
   const pre = '(?:(?:на|к|до|в|во)\\s+)?';
   let m;
+  if ((m = s.match(re(`${start}${pre}(\\d{4}-\\d{2}-\\d{2})${E}`))) && isISO(m[1])) {
+    return { due: m[1], rest: cut(s, m, leading) };
+  }
   if ((m = s.match(re(`${start}${pre}послезавтра${E}`)))) return { due: addDays(today, 2), rest: cut(s, m, leading) };
   if ((m = s.match(re(`${start}${pre}завтра(?:шн(?:ий|юю|его))?${E}`)))) return { due: addDays(today, 1), rest: cut(s, m, leading) };
   if ((m = s.match(re(`${start}${pre}сегодня(?:шн(?:ий|юю|его))?${E}`)))) return { due: today, rest: cut(s, m, leading) };
@@ -71,13 +74,13 @@ export function extractDate(s, today, { leading = false } = {}) {
   if ((m = s.match(re(`${start}через\\s+неделю${E}`)))) return { due: addDays(today, 7), rest: cut(s, m, leading) };
 
   const months = Object.keys(MONTHS).join('|');
-  if ((m = s.match(re(`${start}${pre}(\\d{1,2})\\s+(${months})${E}`)))) {
+  if ((m = s.match(re(`${start}${pre}(\\d{1,2})\\s+(${months})${E}(?:\\s+(\\d{4})${E}(?:\\s+года${E})?)?`)))) {
     const day = +m[1], mon = MONTHS[m[2].toLowerCase()];
     const t = fromISO(today);
-    let y = t.getFullYear();
+    const y = m[3] ? Number(m[3]) : t.getFullYear();
     let cand = new Date(y, mon, day);
     if (cand.getMonth() === mon && cand.getDate() === day) {
-      if (toISO(cand) < today) cand = new Date(y + 1, mon, day);
+      if (!m[3] && toISO(cand) < today) cand = new Date(y + 1, mon, day);
       return { due: toISO(cand), rest: cut(s, m, leading) };
     }
   }

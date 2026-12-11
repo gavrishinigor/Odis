@@ -29,20 +29,21 @@ test('несколько действий в одной диктовке сох�
 
 test('явная папка важнее подсказок, неизвестная и спорная папки не угадываются', async () => {
   const tasks = await record('Купи молоко в папку Работа. Позвони маме к врачу. Отправь смету в папку Путешествия.');
-  assert.deepEqual(tasks.map(t => t.folder), ['work', 'inbox', 'inbox']);
+  assert.deepEqual(tasks.map(t => t.folder), ['work', null, null]);
   assert.equal(tasks[0].title, 'Купи молоко');
   assert.match(tasks[2].title, /Путешествия/);
 });
 
-test('заметка не назначает срок, не попадает в план и Календарь, сохраняется в копии', async () => {
+test('заметка без даты видна сегодня и сохраняется в копии', async () => {
   const state = emptyState();
-  const [note] = await record('Запиши заметку в папку Работа: завтра замер. Потом сверь размеры.', state);
+  const [note] = await record('Запиши заметку в папку Работа: проверить замер. Потом сверь размеры.', state);
   assert.equal(state.tasks.length, 1);
-  assert.equal(note.title, 'Завтра замер. Потом сверь размеры.');
+  assert.equal(note.title, 'Проверить замер. Потом сверь размеры.');
   assert.equal(note.kind, 'note');
   assert.equal(note.folder, 'work');
-  assert.equal(note.due, null);
-  assert.deepEqual(todayOpen(state, today), []);
+  assert.equal(note.due, today);
+  assert.equal(note.time, null);
+  assert.deepEqual(todayOpen(state, today), [note]);
   assert.deepEqual(upcoming(state, today), []);
   assert.equal(wantsEvent(note, DEFAULT_GCAL), false);
   assert.equal(setDone(state, note.id, true, now), null);
@@ -88,15 +89,26 @@ test('дата до команды и после текста, час слова
   const [last] = await record('Сделай заметку сверить размеры на воскресенье в три часа дня без календаря');
   assert.deepEqual([last.title, last.due, last.time], ['Сверить размеры', '2026-12-13', '15:00']);
   assert.equal(wantsEvent(last, DEFAULT_GCAL), false);
-  const [ordinary] = await record('Заметь. Заметка: мы договорились на воскресенье.');
-  assert.equal(ordinary.kind, 'note');
-  assert.equal(ordinary.due, null);
+  const [bodyDate] = await record('Заметка: мы договорились на воскресенье.');
+  assert.equal(bodyDate.kind, 'note');
+  assert.equal(bodyDate.due, '2026-12-13');
+  assert.equal(bodyDate.title, 'Мы договорились на воскресенье.');
+  const [absolute] = await record('Заметка на 5 января 2028 года: проверить документы.');
+  assert.equal(absolute.due, '2028-01-05');
+  assert.equal(absolute.title, 'Проверить документы.');
 });
 
-test('сохранённой ранее заметке можно назначить дату, не меняя текст и идентификатор', () => {
-  const state = migrate({ tasks: [{ id: 'old', kind: 'note', title: 'На воскресенье сверить размеры', folder: 'inbox' }] });
+test('старая заметка из входящих появляется сегодня и сохраняет текст и идентификатор', () => {
+  const state = migrate({ lastDay: today, tasks: [
+    { id: 'old', kind: 'note', title: 'На воскресенье сверить размеры', folder: 'inbox' },
+    { id: 'dated', kind: 'note', title: 'Готовить список', folder: 'inbox', due: '2026-12-13', time: '10:00' },
+  ] }, today);
   const old = state.tasks[0];
-  assert.equal(old.due, null);
+  assert.equal(old.due, today);
+  assert.equal(old.folder, null);
+  assert.equal(state.lastDay, null);
+  assert.equal(state.tasks[1].due, '2026-12-13');
+  assert.equal(state.tasks[1].time, '10:00');
   assert.equal(wantsEvent(old, DEFAULT_GCAL), false);
   updateTask(state, 'old', { due: '2026-12-13', time: '11:00' });
   assert.equal(old.title, 'На воскресенье сверить размеры');
@@ -104,12 +116,12 @@ test('сохранённой ранее заметке можно назначи
   assert.equal(eventFromTask(old, DEFAULT_GCAL).start.dateTime, '2026-12-13T11:00:00');
 });
 
-test('старые задачи получают папку, ручной перенос во входящие не переопределяется', () => {
+test('старые задачи получают папку, ручной выбор «Без списка» сохраняется', () => {
   const state = migrate({ tasks: [{ id: 'keep', title: 'Отправить смету', due: today, custom: 'оставить' }] });
   assert.equal(state.tasks[0].folder, 'work');
-  updateTask(state, 'keep', { folder: 'inbox' });
+  updateTask(state, 'keep', { folder: null });
   const task = migrate(state).tasks[0];
-  assert.equal(task.folder, 'inbox');
+  assert.equal(task.folder, null);
   assert.equal(task.id, 'keep');
   assert.equal(task.custom, 'оставить');
 });

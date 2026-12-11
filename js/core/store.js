@@ -40,7 +40,9 @@ const clampNum = (v, lo, hi, def) => (Number.isFinite(+v) && v !== null && v !==
 const volumeText = (value) => typeof value === 'string' ? value.trim().slice(0, 40) || null : null;
 const calendarChoice = (value) => typeof value === 'boolean' ? value : null;
 const NOTE_REMINDER_TIME = '09:00';
-const noteTime = (due, time) => due ? (isValidTime(time) ? time : NOTE_REMINDER_TIME) : null;
+const noteTime = (time, calendar) => isValidTime(time) ? time : calendar === false ? null : NOTE_REMINDER_TIME;
+const taskFolder = (folder, title, object) => folder === null || folder === 'inbox' ? null
+  : validFolder(folder) ? folder : inferFolder(title, object);
 export function normalizeLook(raw) {
   const l = { ...DEFAULT_LOOK, ...(raw && typeof raw === 'object' ? raw : {}) };
   if (!THEMES.includes(l.theme)) l.theme = DEFAULT_LOOK.theme;
@@ -70,35 +72,42 @@ export function newId() {
 
 // Мягкая миграция (schema v1): добавляем недостающие поля и чиним типы; незнакомые поля НЕ удаляем —
 // их могла записать более новая версия приложения.
-export function migrate(raw) {
+export function migrate(raw, today = toISO(new Date())) {
   const base = emptyState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   Object.assign(base, raw, { v: 1 });
   const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
+  let assignedToday = false;
   base.tasks = tasks
     .filter((t) => t && typeof t.title === 'string' && t.title.trim())
-    .map((t) => ({
-      ...t,
-      id: typeof t.id === 'string' && t.id ? t.id : newId(),
-      title: t.title.trim(),
-      kind: t.kind === 'note' ? 'note' : 'task',
-      folder: validFolder(t.folder) ? t.folder : inferFolder(t.title, t.object),
-      due: isISO(t.due) ? t.due : t.kind === 'note' ? null : toISO(new Date()),
-      time: t.kind === 'note' ? noteTime(isISO(t.due), t.time) : isValidTime(t.time) ? t.time : null,
-      object: typeof t.object === 'string' && t.object.trim() ? t.object.trim() : null,
-      volume: t.kind === 'note' ? null : volumeText(t.volume),
-      calendar: calendarChoice(t.calendar),
-      done: t.kind !== 'note' && Boolean(t.done),
-      doneAt: t.kind !== 'note' && t.done ? t.doneAt || null : null,
-      doneDay: t.kind !== 'note' && t.done ? t.doneDay || (t.doneAt ? String(t.doneAt).slice(0, 10) : null) : null,
-      createdAt: t.createdAt || null,
-      carried: Number.isFinite(t.carried) ? t.carried : 0,
-      source: t.source || 'manual',
-      draft: Boolean(t.draft),
-      calendarEventId: typeof t.calendarEventId === 'string' && t.calendarEventId ? t.calendarEventId : null,
-      calSig: typeof t.calSig === 'string' ? t.calSig : null,
-      sheetRef: t.sheetRef || null,
-    }));
+    .map((t) => {
+      const note = t.kind === 'note';
+      const dated = isISO(t.due);
+      if (note && !dated) assignedToday = true;
+      const calendar = note && !dated ? false : calendarChoice(t.calendar);
+      return {
+        ...t,
+        id: typeof t.id === 'string' && t.id ? t.id : newId(),
+        title: t.title.trim(),
+        kind: t.kind === 'note' ? 'note' : 'task',
+        folder: taskFolder(t.folder, t.title, t.object),
+        due: dated ? t.due : today,
+        time: note ? noteTime(t.time, calendar) : isValidTime(t.time) ? t.time : null,
+        object: typeof t.object === 'string' && t.object.trim() ? t.object.trim() : null,
+        volume: t.kind === 'note' ? null : volumeText(t.volume),
+        calendar,
+        done: t.kind !== 'note' && Boolean(t.done),
+        doneAt: t.kind !== 'note' && t.done ? t.doneAt || null : null,
+        doneDay: t.kind !== 'note' && t.done ? t.doneDay || (t.doneAt ? String(t.doneAt).slice(0, 10) : null) : null,
+        createdAt: t.createdAt || null,
+        carried: Number.isFinite(t.carried) ? t.carried : 0,
+        source: t.source || 'manual',
+        draft: Boolean(t.draft),
+        calendarEventId: typeof t.calendarEventId === 'string' && t.calendarEventId ? t.calendarEventId : null,
+        calSig: typeof t.calSig === 'string' ? t.calSig : null,
+        sheetRef: t.sheetRef || null,
+      };
+    });
   const seen = new Set();
   for (const t of base.tasks) { if (seen.has(t.id)) t.id = newId(); seen.add(t.id); }
   const rawSettings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
@@ -116,7 +125,7 @@ export function migrate(raw) {
   for (const k of ['baseUrl', 'model', 'transcribeModel']) if (typeof brain[k] !== 'string') brain[k] = DEFAULT_SETTINGS.brain[k];
   base.settings = { ...rawSettings, brain, look: normalizeLook(rawSettings.look), gcal: normalizeGcal(rawSettings.gcal) };
   base.calDeletes = Array.isArray(raw.calDeletes) ? raw.calDeletes.filter((x) => typeof x === 'string') : [];
-  base.lastDay = isISO(raw.lastDay) ? raw.lastDay : null;
+  base.lastDay = !assignedToday && isISO(raw.lastDay) ? raw.lastDay : null;
   return base;
 }
 
@@ -174,17 +183,18 @@ export function rollover(state, today) {
 
 export function addTask(state, fields, now = new Date()) {
   const note = fields.kind === 'note';
-  const due = isISO(fields.due) ? fields.due : note ? null : toISO(now);
+  const dated = isISO(fields.due);
+  const calendar = note && !dated && fields.calendar !== true ? false : calendarChoice(fields.calendar);
   const task = {
     id: newId(),
     title: String(fields.title).trim().slice(0, note ? 2000 : 200),
     kind: note ? 'note' : 'task',
-    folder: validFolder(fields.folder) ? fields.folder : inferFolder(fields.title, fields.object),
-    due,
-    time: note ? noteTime(due, fields.time) : isValidTime(fields.time) ? fields.time : null,
+    folder: taskFolder(fields.folder, fields.title, fields.object),
+    due: dated ? fields.due : toISO(now),
+    time: note ? noteTime(fields.time, calendar) : isValidTime(fields.time) ? fields.time : null,
     object: fields.object ? String(fields.object).trim().slice(0, 80) : null,
     volume: note ? null : volumeText(fields.volume),
-    calendar: calendarChoice(fields.calendar),
+    calendar,
     done: false,
     doneAt: null,
     doneDay: null,
@@ -215,13 +225,17 @@ export function updateTask(state, id, patch) {
   const note = t.kind === 'note';
   if (typeof patch.title === 'string' && patch.title.trim()) t.title = patch.title.trim().slice(0, note ? 2000 : 200);
   if (isISO(patch.due)) t.due = patch.due;
-  else if (note && ('due' in patch) && !patch.due) t.due = null;
+  if ('calendar' in patch) t.calendar = calendarChoice(patch.calendar);
   if ('time' in patch) t.time = isValidTime(patch.time) ? patch.time : null;
-  if (note) t.time = noteTime(t.due, t.time);
+  if (note && ('due' in patch) && !patch.due) {
+    t.due = toISO(new Date());
+    t.time = null;
+    t.calendar = false;
+  }
+  if (note) t.time = noteTime(t.time, t.calendar);
   if ('object' in patch) t.object = patch.object ? String(patch.object).trim().slice(0, 80) : null;
   if (!note && 'volume' in patch) t.volume = volumeText(patch.volume);
-  if ('calendar' in patch) t.calendar = calendarChoice(patch.calendar);
-  if (validFolder(patch.folder)) t.folder = patch.folder;
+  if (patch.folder === null || validFolder(patch.folder)) t.folder = patch.folder;
   t.draft = false;
   return t;
 }

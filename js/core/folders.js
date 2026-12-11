@@ -1,6 +1,6 @@
-// Локальная сортировка: явная папка важнее словаря, конфликт оставляем во «Входящих».
+// Локальная сортировка: явная папка важнее словаря, при конфликте папку не назначаем.
 import { extractDate, extractTime } from './rules.js';
-export const FOLDERS = Object.freeze({ inbox: 'Входящие', home: 'Дом', work: 'Работа', health: 'Здоровье', family: 'Близкие' });
+export const FOLDERS = Object.freeze({ home: 'Дом', work: 'Работа', health: 'Здоровье', family: 'Близкие' });
 export const validFolder = (value) => typeof value === 'string' && Object.hasOwn(FOLDERS, value);
 const words = (value) => String(value || '').toLocaleLowerCase('ru').replaceAll('ё', 'е').match(/\p{L}+/gu) || [];
 const hints = {
@@ -14,16 +14,16 @@ export function inferFolder(title, object) {
   if (object) return 'work';
   const tokens = words(title);
   const candidates = Object.entries(hints).filter(([, pattern]) => tokens.some((w) => pattern.test(w)));
-  return candidates.length === 1 ? candidates[0][0] : 'inbox';
+  return candidates.length === 1 ? candidates[0][0] : null;
 }
 
 const folderNames = {
   дом: 'home', дома: 'home', домашние: 'home', работа: 'work', работу: 'work', рабочее: 'work',
-  здоровье: 'health', здоровья: 'health', близкие: 'family', близких: 'family', семья: 'family', входящие: 'inbox',
+  здоровье: 'health', здоровья: 'health', близкие: 'family', близких: 'family', семья: 'family',
 };
 const folderName = (text) => {
   const key = words(text).join(' ');
-  return Object.hasOwn(folderNames, key) ? folderNames[key] : 'inbox';
+  return Object.hasOwn(folderNames, key) ? folderNames[key] : null;
 };
 const knownNoteFolder = new RegExp(`^в\\s+папк[ау]\\s+[«"“]?(${Object.keys(folderNames).join('|')})(?!\\p{L})[»"”]?`, 'iu');
 const destination = /(?:^|\s)в\s+папк[ау]\s+[«"“]?([^:«»"“”.!?]+)[»"”]?[.!?]*$/iu;
@@ -40,10 +40,10 @@ export const splitActions = (text) => text.split(addJoin);
 
 export function takeFolder(text) {
   const match = text.match(destination);
-  if (!match) return { text, folder: null };
+  if (!match) return { text };
   const folder = folderName(match[1]);
   // Неизвестное название оставляем в самом тексте, чтобы пользователь не потерял его.
-  if (folder === 'inbox' && words(match[1]).join(' ') !== 'входящие') return { text, folder };
+  if (!folder) return { text, folder: null };
   return { text: text.slice(0, match.index).trim(), folder };
 }
 
@@ -92,7 +92,14 @@ export function parseNote(text, today) {
   const title = unknownFolder ? `(Папка ${unknownFolder[1]}) ${rest.slice(unknownFolder[0].length)}`.trim()
     : routed.text || (due || time ? 'Заметка' : '');
   if (!title) return null;
+  // Дата может прозвучать и внутри текста заметки. Сам текст сохраняем целиком.
+  if (!due) {
+    const clock = extractTime(title);
+    due = extractDate(clock.rest, today).due;
+    if (due) time ??= clock.time;
+  }
   return { type: 'add', kind: 'note', title: title.charAt(0).toUpperCase() + title.slice(1),
-    folder: (unknownFolder ? 'inbox' : routed.folder) || inferFolder(title), due: due || (time ? today : null),
+    folder: unknownFolder ? null : routed.folder === undefined ? inferFolder(title) : routed.folder,
+    due: due || (time ? today : null),
     time, calendar, via: 'rules' };
 }

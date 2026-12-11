@@ -110,17 +110,15 @@ function render() {
   else if (view === 'month') renderMonth(t);
 }
 
-const folderForView = (view) => view === 'inbox' ? 'inbox' : view.startsWith('folder-') && validFolder(view.slice(7)) ? view.slice(7) : null;
-const viewForFolder = (folder) => folder === 'inbox' ? folder : `folder-${folder}`;
+const folderForView = (view) => view.startsWith('folder-') && validFolder(view.slice(7)) ? view.slice(7) : null;
 const folderIcons = { home: 'house', work: 'case', health: 'heart', family: 'people' };
 function renderHome(t) {
   const open = S.todayOpen(app.state, t);
-  const inbox = app.state.tasks.filter((item) => item.folder === 'inbox' && !item.done).length;
   const button = (view, title, icon, n = 0) => h('button.route', { type: 'button', dataset: { route: view } },
     svg(icon), h('span.route-label', {}, title), n ? h('span.route-count', { 'aria-label': `Записей: ${n}` }, n) : null);
   $('planRoutes').replaceChildren(button('today', 'Сегодня', 'cal', open.length), button('soon', 'Ближайшие дни', 'clock'),
-    button('month', 'Календарь', 'cal'), button('inbox', FOLDERS.inbox, 'inbox', inbox));
-  $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).filter(([id]) => id !== 'inbox').map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
+    button('month', 'Календарь', 'cal'));
+  $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
   const times = open.filter((item) => item.time).slice(0, 3);
   $('dayLayer').replaceChildren(h('p', {}, 'Сегодня'), ...times.map((item) => h('div', {}, h('span', {}, item.title), h('time', { datetime: item.time }, item.time))));
 }
@@ -316,7 +314,7 @@ function openSheet(id) {
   $('fCalendar').value = task.calendar === null ? '' : String(task.calendar);
   updateNoteSchedule();
   $('sheetError').hidden = true;
-  $('fFolder').value = task.folder || 'inbox';
+  $('fFolder').value = task.folder || '';
   const note = $('sheetNote');
   note.hidden = !task.draft;
   note.textContent = task.draft ? 'Черновик: фраза сохранена как есть. Поправьте название, дату и объект — и нажмите «Сохранить».' : '';
@@ -352,7 +350,7 @@ $('sheetForm').addEventListener('submit', (e) => {
   const calendar = $('fCalendar').value;
   const saved = commitTasks((next) => S.updateTask(next, sheetId, {
     title, due: $('fDue').value, time: $('fTime').value || null, object: $('fObject').value,
-    folder: $('fFolder').value, volume: $('fVolume').value, calendar: calendar ? calendar === 'true' : null,
+    folder: $('fFolder').value || null, volume: $('fVolume').value, calendar: calendar ? calendar === 'true' : null,
   }));
   if (!saved) { $('sheetError').hidden = false; return; }
   closeSheet();
@@ -389,7 +387,8 @@ $('homeView').addEventListener('click', (e) => {
   if (route) go(route);
 });
 $('goHome').addEventListener('click', () => go('home'));
-$('fFolder').replaceChildren(...Object.entries(FOLDERS).map(([id, name]) => h('option', { value: id }, name)));
+$('fFolder').replaceChildren(h('option', { value: '' }, 'Без списка'),
+  ...Object.entries(FOLDERS).map(([id, name]) => h('option', { value: id }, name)));
 
 // Свайп переключает только главную и календарь, включая жест, начатый поверх кнопки дня.
 let swipe = null;
@@ -495,24 +494,23 @@ async function handleText(text, source) {
     const snap = snapshot();
     let res;
     if (!commitTasks((next) => { res = S.applyCommands(next, r.commands.map((c) => ({ ...c, source }))); })) return false;
-    const folders = new Set(res.added.map((x) => x.folder));
     const single = res.added.length === 1 ? res.added[0] : null;
     const t = app.today();
-    const scheduledNote = single?.kind === 'note' && single.due;
-    if (scheduledNote && single.due >= t) go(single.due === t ? 'today' : 'soon');
-    else if (folders.size === 1) go(viewForFolder(res.added[0].folder));
-    else if (folders.size > 1) go('home');
+    if (single?.kind === 'note' && single.due < t) {
+      selectedDate = single.due;
+      go('month');
+    } else if (res.added.length && res.added.every((entry) => entry.due <= t)) go('today');
+    else if (res.added.length && res.added.every((entry) => entry.due > t)) go('soon');
+    else if (res.added.length) go('home');
     else render();
     const parts = [];
-    if (single) parts.push(`Сохранено в «${FOLDERS[single.folder]}»: ${single.title.slice(0, 100)}`);
-    else if (res.added.length > 1) parts.push(`Сохранено: ${res.added.length} · ${[...folders].map((id) => FOLDERS[id]).join(', ')}`);
+    if (single) {
+      parts.push(`Сохранено: ${single.title.slice(0, 100)}`, [formatRelative(single.due, t), single.time].filter(Boolean).join(', '));
+      if (single.kind === 'note' && single.calendar !== false && !app.state.settings.gcal.enabled) parts.push('Google Календарь отключён');
+    } else if (res.added.length > 1) parts.push(`Сохранено: ${res.added.length}`);
     if (res.done.length) parts.push(res.done.length === 1 ? `Выполнено: ${res.done[0].title}` : `Выполнено: ${res.done.length}`);
     if (res.notFound.length) parts.push(`Не нашёл: ${res.notFound.join(', ')}`);
     if (res.ambiguous.length) parts.push(`Уточните, какую: ${res.ambiguous.join(', ')}`);
-    if (scheduledNote) {
-      parts.push(`${formatRelative(single.due, t)}, ${single.time}`);
-      if (single.calendar !== false && !app.state.settings.gcal.enabled) parts.push('Google Календарь отключён');
-    }
     const changed = res.added.length || res.done.length;
     snackbar(parts.join(' · ') || 'Ничего не понял', changed ? () => restore(snap) : null, 6000);
     if (r.brainError && r.brainError.reason !== 'off') {
