@@ -1,7 +1,7 @@
 // Оркестратор: фраза → правила → (если не поняли) ИИ → команды. Без ИИ/сети — «черновик» с сырым текстом.
-import { parse, splitDictation } from './rules.js';
+import { calendarRoutes, extractDate, extractTime, normalize, parse, splitDictation } from './rules.js';
 import { askBrain, brainReady } from './brain.js';
-import { actionPhrase, inferFolder, parseNote, splitActions, takeFolder } from './folders.js';
+import { actionPhrase, inferFolder, mentionedFolders, parseNote, splitActions, takeFolder } from './folders.js';
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
@@ -42,4 +42,65 @@ export async function interpret({ text, today, settings, secrets, fetchImpl }) {
     }
   }
   return { commands, usedBrain, brainError };
+}
+
+function extractedValues(text, extract, field) {
+  const values = new Set();
+  while (text) {
+    const result = extract(text);
+    if (result[field]) values.add(result[field]);
+    if (result.rest === text) break;
+    text = result.rest;
+  }
+  return [...values];
+}
+
+// Разбор диктовки готовит предложения и не меняет хранилище.
+export async function prepareVoiceDrafts({ text, today, settings, secrets }) {
+  const phrase = normalize(text);
+  if (!phrase) return [];
+  const wholeNote = parseNote(phrase, today);
+  const parts = wholeNote ? [phrase] : splitDictation(phrase).flatMap((piece) => splitActions(piece.text));
+  const sharedDate = parts.length > 1 ? extractDate(parts[0], today, { leading: true }).due : null;
+  const drafts = [];
+  for (const part of parts) {
+    const dates = extractedValues(part, (s) => extractDate(s, today), 'due');
+    const times = extractedValues(part, extractTime, 'time');
+    const folders = [...new Set(mentionedFolders(part))];
+    const routes = [...new Set(calendarRoutes(part))];
+    const alternatives = /(?:^|\s)(?:или|либо)(?=\s|$)/iu.test(part);
+    const hints = {
+      due: dates.length > 1,
+      time: times.length > 1,
+      folder: folders.length > 1 || (!folders.length && /в\s+папк[ау]\s+/iu.test(part)),
+      calendar: routes.length > 1,
+    };
+    const unresolvedAlternative = alternatives && !Object.values(hints).some(Boolean);
+    const local = wholeNote || parseNote(part, today);
+    const { text: body, folder } = takeFolder(part);
+    const parsed = local || parse(body, today, { assumeTask: parts.length > 1 || actionPhrase(body) || body !== part });
+    const commands = parsed.type === 'unknown'
+      ? (await interpret({ text: part, today, settings, secrets })).commands
+      : [parsed];
+    for (const command of commands) {
+      if (command.type === 'done') {
+        drafts.push({ ...command, segment: part, hints: {}, needsReview: alternatives });
+        continue;
+      }
+      if (command.type !== 'add') continue;
+      drafts.push({
+        ...command,
+        segment: part,
+        kind: command.kind === 'note' ? 'note' : 'task',
+        title: unresolvedAlternative || Object.values(hints).some(Boolean) ? part : command.title,
+        due: hints.due ? '' : dates[0] || sharedDate || command.due || today,
+        time: hints.time ? '' : command.time,
+        folder: hints.folder ? '' : folders[0] || command.folder || folder || inferFolder(command.title, command.object),
+        calendar: hints.calendar ? '' : routes[0] ?? null,
+        hints,
+        needsReview: unresolvedAlternative,
+      });
+    }
+  }
+  return drafts;
 }

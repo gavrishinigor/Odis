@@ -26,6 +26,8 @@ const folderName = (text) => {
   return Object.hasOwn(folderNames, key) ? folderNames[key] : null;
 };
 const knownNoteFolder = new RegExp(`^в\\s+папк[ау]\\s+[«"“]?(${Object.keys(folderNames).join('|')})(?!\\p{L})[»"”]?`, 'iu');
+const folderMention = new RegExp(knownNoteFolder.source.slice(1), 'giu');
+export const mentionedFolders = (text) => [...text.matchAll(folderMention)].map((match) => folderName(match[1]));
 const destination = /(?:^|\s)в\s+папк[ау]\s+[«"“]?([^:«»"“”.!?]+)[»"”]?[.!?]*$/iu;
 const noteCommand = /^(?:пожалуйста[, ]+)?(?:запиши|записать|добавь|добавить|создай|создать|сохрани|сохранить|сделай|сделать|поставь|поставить|запланируй|напомни)(?:\s+мне)?[\s,]+/iu;
 const noteHead = /^(?:заметку|заметка)(?=\s|[,:—–-]|$)/iu;

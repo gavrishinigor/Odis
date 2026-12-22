@@ -161,6 +161,7 @@ function extractAddress(s) {
 }
 
 const CALENDAR_ROUTE = re(`${B}(?:(без\\s+(?:(?:google|гугл)\\s+)?календаря|не\\s+в\\s+(?:(?:google|гугл)\\s+)?календарь|только\\s+в\\s+odis)|в\\s+(?:(?:google|гугл)\\s+)?календарь)${E}`, 'giu');
+export const calendarRoutes = (text) => [...text.matchAll(CALENDAR_ROUTE)].map((match) => !match[1]);
 const REMINDER = re(`${B}(?:напомни(?:ть)?|напоминание)${E}`);
 
 // ---------- команды ----------

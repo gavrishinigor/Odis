@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик задач и заметок">
-  <meta name="odis-version" content="0.5.1">
+  <meta name="odis-version" content="0.6.0">
   <meta name="theme-color" content="#182629">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -45,6 +45,7 @@
       <header id="detailHead" class="detail-heading" hidden>
         <button type="button" class="back-btn" id="goHome">‹ Главная</button>
         <h1 id="topTitle" tabindex="-1"></h1>
+        <button type="button" class="btn primary" id="monthVoice" hidden>Надиктовать</button>
       </header>
       <section class="view" id="view-today" data-view="today" aria-label="Сегодня" hidden></section>
       <section class="view" id="view-soon" data-view="soon" aria-label="Скоро" hidden></section>
@@ -53,8 +54,7 @@
       <section class="view month-view" id="view-month" data-view="month" aria-labelledby="topTitle" hidden>
         <div class="month-panel">
           <div class="month-bar">
-            <h2 id="monthTitle" aria-live="polite"></h2>
-            <button type="button" class="month-today" id="monthToday">Сегодня</button>
+            <div class="month-heading"><h2 id="monthTitle" aria-live="polite"></h2></div>
             <button type="button" class="month-arrow" id="monthPrev" aria-label="Предыдущий месяц">‹</button>
             <button type="button" class="month-arrow" id="monthNext" aria-label="Следующий месяц">›</button>
           </div>
@@ -63,8 +63,10 @@
           </div>
           <div class="month-grid" id="monthDays" role="group" aria-labelledby="monthTitle"></div>
         </div>
-        <h2 class="month-day-title" id="monthDayTitle" aria-live="polite"></h2>
-        <div id="monthAgenda" role="region" aria-labelledby="monthDayTitle"></div>
+        <section class="month-panel month-agenda-panel" aria-labelledby="monthDayTitle">
+          <div class="month-agenda-head"><h2 class="month-day-title" id="monthDayTitle" aria-live="polite"></h2><button type="button" class="month-today" id="monthToday">Сегодня</button></div>
+          <div id="monthAgenda" role="region" aria-labelledby="monthDayTitle"></div>
+        </section>
       </section>
     </main>
 
@@ -129,6 +131,39 @@
       </div>
     </form>
   </section>
+
+  <dialog class="voice-review" id="voiceReview" aria-labelledby="voiceReviewTitle">
+    <h2 id="voiceReviewTitle">Проверка диктовки</h2>
+    <p id="voiceSequence" role="status" hidden></p>
+    <div class="voice-transcript"><span>Распознанный текст</span><p id="voiceTranscript"></p></div>
+    <form id="voiceForm" class="form">
+      <p id="voicePart" class="sheet-note" hidden></p>
+      <p id="voiceQuestion" class="voice-question" role="status" hidden></p>
+      <p id="voiceCompletion" hidden></p>
+      <fieldset id="voiceFields" class="form">
+        <div class="field-row">
+          <label class="field"><span>Тип</span><select name="kind"><option value="task">Задача</option><option value="note">Заметка</option></select></label>
+          <label class="field"><span>Папка</span><select name="folder"></select></label>
+        </div>
+        <label class="field"><span>Название</span><textarea name="title" rows="2" required></textarea></label>
+        <div class="field-row">
+          <label class="field"><span>Дата</span><input name="due" type="date" required></label>
+          <label class="field"><span>Время</span><input name="time" type="time"></label>
+        </div>
+        <div class="field-row">
+          <label class="field"><span>Адрес или объект</span><input name="object" maxlength="80"></label>
+          <label class="field" id="voiceVolume"><span>Объём</span><input name="volume" maxlength="40"></label>
+        </div>
+        <label class="field"><span>Google Календарь</span><select name="calendar"></select></label>
+      </fieldset>
+      <label id="voiceResolve" hidden><input name="resolved" type="checkbox"> Я уточнил спорные поля</label>
+      <p id="voiceSaveError" class="voice-question" role="alert" hidden>Не удалось сохранить. Повторите попытку.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="voiceCancel">Отмена</button>
+        <button type="submit" class="btn primary" id="voiceSave">Подтвердить и сохранить</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Настройки -->
   <section class="panel" id="settings" aria-labelledby="settingsTitle" hidden>

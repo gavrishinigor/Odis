@@ -92,7 +92,7 @@ export function migrate(raw, today = toISO(new Date())) {
         kind: t.kind === 'note' ? 'note' : 'task',
         folder: taskFolder(t.folder, t.title, t.object),
         due: dated ? t.due : today,
-        time: note ? noteTime(t.time, calendar) : isValidTime(t.time) ? t.time : null,
+        time: note && t.preserveEmptyTime !== true ? noteTime(t.time, calendar) : isValidTime(t.time) ? t.time : null,
         object: typeof t.object === 'string' && t.object.trim() ? t.object.trim() : null,
         volume: t.kind === 'note' ? null : volumeText(t.volume),
         calendar,
@@ -191,7 +191,8 @@ export function addTask(state, fields, now = new Date()) {
     kind: note ? 'note' : 'task',
     folder: taskFolder(fields.folder, fields.title, fields.object),
     due: dated ? fields.due : toISO(now),
-    time: note ? noteTime(fields.time, calendar) : isValidTime(fields.time) ? fields.time : null,
+    time: note && fields.preserveEmptyTime !== true ? noteTime(fields.time, calendar) : isValidTime(fields.time) ? fields.time : null,
+    ...(note && fields.preserveEmptyTime === true ? { preserveEmptyTime: true } : {}),
     object: fields.object ? String(fields.object).trim().slice(0, 80) : null,
     volume: note ? null : volumeText(fields.volume),
     calendar,
@@ -232,7 +233,7 @@ export function updateTask(state, id, patch) {
     t.time = null;
     t.calendar = false;
   }
-  if (note) t.time = noteTime(t.time, t.calendar);
+  if (note && t.preserveEmptyTime !== true) t.time = noteTime(t.time, t.calendar);
   if ('object' in patch) t.object = patch.object ? String(patch.object).trim().slice(0, 80) : null;
   if (!note && 'volume' in patch) t.volume = volumeText(patch.volume);
   if (patch.folder === null || validFolder(patch.folder)) t.folder = patch.folder;

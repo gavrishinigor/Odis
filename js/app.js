@@ -1,7 +1,7 @@
 // ODIS — главная с папками, план и быстрый ввод задач и заметок.
 import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
-import { interpret } from './core/assistant.js';
+import { interpret, prepareVoiceDrafts } from './core/assistant.js';
 import { brainReady, REASON_TEXT } from './core/brain.js';
 import { Recorder, transcribe, voiceSupported, micErrorText } from './voice.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
@@ -100,7 +100,8 @@ function render() {
   $('homeView').hidden = !home;
   $('dayLayer').hidden = !home;
   $('detailHead').hidden = home;
-  $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово', month: 'Календарь' }[view] || '';
+  $('monthVoice').hidden = view !== 'month';
+  $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово', month: 'Личная панель' }[view] || '';
   for (const sec of document.querySelectorAll('.view')) sec.hidden = sec.dataset.view !== (folder ? 'folder' : view);
   if (home) renderHome(t);
   else if (folder) renderFolder(folder, t);
@@ -213,7 +214,7 @@ function renderMonth(today) {
   const items = days.get(selectedDate);
   $('monthAgenda').replaceChildren(items
     ? h('ul.list', { role: 'list' }, items.map((item) => card(item, today)))
-    : h('p.month-empty', {}, 'На этот день ничего не запланировано'));
+    : h('p.month-empty', {}, 'На этот день записей нет.'));
   if (focused) grid.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
 }
 
@@ -401,6 +402,7 @@ swipeSurface.addEventListener('touchstart', (event) => {
     || !$('captureMenu').hidden || !$('settingsMenu').hidden
     || event.target.closest('#dock, .settings-anchor, input, textarea, select')) return;
   const touch = event.touches[0];
+  if (app.view === 'month' && touch.clientX > 32) return;
   swipe = { x: touch.clientX, y: touch.clientY, id: touch.identifier, view: app.view, horizontal: false };
 }, { passive: true });
 
@@ -462,7 +464,8 @@ function textInput() {
   input.focus();
 }
 $('addToggle').addEventListener('click', () => showCapture($('captureMenu').hidden, true));
-$('captureWrite').addEventListener('click', textInput);
+let voiceFromKeyboard = false;
+$('captureWrite').addEventListener('click', () => { voiceFromKeyboard = false; textInput(); });
 input.addEventListener('input', () => {
   $('sendBtn').hidden = !input.value.trim();
 });
@@ -472,7 +475,7 @@ $('dockForm').addEventListener('submit', async (e) => {
   if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
   input.readOnly = true;
   try {
-    if (await handleText(text, 'text')) {
+    if (await (voiceFromKeyboard ? reviewVoice(text) : handleText(text, 'text'))) {
       input.value = '';
       input.dispatchEvent(new Event('input'));
       showCapture(false);
@@ -527,6 +530,121 @@ async function handleText(text, source) {
   }
 }
 
+const voiceDialog = $('voiceReview');
+const voiceForm = $('voiceForm');
+const voiceFields = voiceForm.elements;
+let voiceBatch = null;
+const voiceLabels = { due: 'дату', time: 'время', folder: 'папку', calendar: 'маршрут Google Календаря' };
+
+function refreshVoiceFields() {
+  const note = voiceFields.kind.value === 'note';
+  $('voiceVolume').hidden = note;
+  voiceFields.title.maxLength = note ? 2000 : 200;
+}
+
+function displayVoiceDraft() {
+  const { transcript, proposals, index } = voiceBatch;
+  const draft = proposals[index];
+  const complete = draft.type === 'done';
+  $('voiceTranscript').textContent = transcript;
+  $('voiceSequence').textContent = `Черновик ${index + 1} из ${proposals.length}`;
+  $('voiceSequence').hidden = proposals.length < 2;
+  $('voicePart').textContent = draft.segment;
+  $('voicePart').hidden = proposals.length < 2;
+  $('voiceFields').hidden = complete;
+  $('voiceFields').disabled = complete;
+  $('voiceCompletion').hidden = !complete;
+  $('voiceCompletion').textContent = complete ? `Отметить выполненной: ${draft.query}` : '';
+  $('voiceSave').textContent = complete ? 'Подтвердить выполнение' : 'Подтвердить и сохранить';
+  for (const field of ['kind', 'title', 'due', 'time', 'object', 'volume']) voiceFields[field].value = draft[field] || '';
+  voiceFields.title.setCustomValidity('');
+  for (const field of ['folder', 'calendar']) {
+    const options = field === 'folder'
+      ? [['none', 'Без папки'], ...Object.entries(FOLDERS)]
+      : [['default', 'По настройкам'], ['true', 'В Google Календарь'], ['false', 'Только в ODIS']];
+    voiceFields[field].replaceChildren(...(draft.hints[field] ? [['', 'Выберите значение'], ...options] : options)
+      .map(([value, label]) => h('option', { value }, label)));
+    voiceFields[field].value = draft.hints[field] ? '' : field === 'folder'
+      ? draft.folder || 'none' : draft.calendar == null ? 'default' : String(draft.calendar);
+  }
+  const conflicts = Object.keys(voiceLabels).filter((field) => draft.hints[field]);
+  for (const field of ['time', 'folder', 'calendar']) voiceFields[field].required = Boolean(draft.hints[field]);
+  $('voiceQuestion').hidden = !conflicts.length && !draft.needsReview;
+  $('voiceQuestion').textContent = conflicts.length
+    ? `Уточните ${conflicts.map((field) => voiceLabels[field]).join(', ')}.`
+    : 'Во фразе несколько вариантов. Уточните запись перед сохранением.';
+  voiceFields.resolved.checked = false;
+  voiceFields.resolved.required = draft.needsReview && !complete;
+  $('voiceResolve').hidden = !voiceFields.resolved.required;
+  $('voiceSaveError').hidden = true;
+  refreshVoiceFields();
+}
+
+async function reviewVoice(text) {
+  busy = true;
+  status('Разбираю диктовку…', { ms: 0 });
+  try {
+    const proposals = await prepareVoiceDrafts({ text, today: app.today(), settings: app.state.settings, secrets: app.secrets });
+    if (!proposals.length) { status('Не удалось разобрать запись. Проверьте текст.', { error: true }); return false; }
+    voiceBatch = { transcript: text, proposals, index: 0 };
+    displayVoiceDraft();
+    voiceDialog.showModal();
+    status('');
+    return true;
+  } catch (error) {
+    status(`Не удалось разобрать диктовку: ${error.message}`, { error: true });
+    return false;
+  } finally { busy = false; }
+}
+
+voiceFields.kind.addEventListener('change', refreshVoiceFields);
+voiceFields.title.addEventListener('input', () => voiceFields.title.setCustomValidity(''));
+$('voiceCancel').addEventListener('click', () => voiceDialog.close());
+voiceDialog.addEventListener('close', () => {
+  voiceBatch = null;
+  voiceFromKeyboard = false;
+  (app.view === 'month' ? $('monthVoice') : $('addToggle')).focus({ preventScroll: true });
+});
+voiceForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!voiceBatch || !voiceDialog.open) return;
+  const draft = voiceBatch.proposals[voiceBatch.index];
+  const title = voiceFields.title.value.trim();
+  if (draft.type !== 'done' && !title) { voiceFields.title.focus(); return; }
+  if (draft.type !== 'done' && draft.needsReview && title === draft.title) {
+    voiceFields.title.setCustomValidity('Уточните название, оставив выбранный вариант.');
+    voiceFields.title.reportValidity();
+    return;
+  }
+  const calendar = voiceFields.calendar.value;
+  const command = draft.type === 'done' ? { type: 'done', query: draft.query } : {
+    type: 'add', title, kind: voiceFields.kind.value, due: voiceFields.due.value,
+    time: voiceFields.time.value || null, object: voiceFields.object.value, volume: voiceFields.volume.value,
+    folder: validFolder(voiceFields.folder.value) ? voiceFields.folder.value : null,
+    calendar: calendar === 'default' ? null : calendar === 'true', source: 'voice', preserveEmptyTime: true,
+  };
+  const snap = snapshot();
+  let result;
+  if (!commitTasks((next) => { result = S.applyCommands(next, [command]); })) {
+    $('voiceSaveError').hidden = false;
+    return;
+  }
+  const entry = result.added[0];
+  if (entry && app.view === 'month') selectedDate = entry.due;
+  render();
+  if (++voiceBatch.index < voiceBatch.proposals.length) {
+    displayVoiceDraft();
+    voiceFields.kind.focus();
+  } else {
+    voiceDialog.close();
+    showCapture(false);
+  }
+  const changed = entry || result.done[0];
+  const message = entry ? `Сохранено: ${entry.title}` : result.done[0] ? `Выполнено: ${result.done[0].title}`
+    : result.ambiguous.length ? 'Найдено несколько задач. Уточните название.' : 'Задача не найдена.';
+  snackbar(message, changed ? () => restore(snap) : null);
+});
+
 const recorder = new Recorder();
 let recTick = null;
 let recLimit = null;
@@ -535,14 +653,17 @@ const MAX_REC_MS = 120000;
 function setMic(state) {
   mic.dataset.state = state;
   mic.disabled = state === 'busy';
-  mic.setAttribute('aria-label', state === 'rec' ? 'Закончить запись' : state === 'busy' ? 'Обрабатываю' : 'Надиктовать');
+  const label = state === 'rec' ? 'Закончить запись' : state === 'busy' ? 'Обрабатываю…' : 'Надиктовать';
+  mic.setAttribute('aria-label', label);
+  $('monthVoice').textContent = label;
+  $('monthVoice').disabled = mic.disabled;
 }
 
 mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
-  if (input.value.trim()) { textInput(); return; }
+  if (input.value.trim()) { keyboardFallback(); return; }
   const ready = brainReady(app.state.settings, app.secrets);
   if (!voiceSupported() || !ready.ok) { keyboardFallback(); return; }
   openingMic = true;
@@ -550,6 +671,7 @@ mic.addEventListener('click', async () => {
     await recorder.start();
   } catch (e) {
     recorder.cancel();
+    keyboardFallback();
     status(`${micErrorText(e)}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 8000 });
     return;
   } finally {
@@ -567,6 +689,7 @@ mic.addEventListener('click', async () => {
   recTick = setInterval(tick, 500);
   recLimit = setTimeout(finishRecording, MAX_REC_MS);
 });
+$('monthVoice').addEventListener('click', () => { showCapture(true); mic.click(); });
 
 async function finishRecording() {
   clearInterval(recTick);
@@ -574,7 +697,6 @@ async function finishRecording() {
   if (mic.dataset.state !== 'rec') return;
   setMic('busy');
   status('Расшифровываю…', { ms: 0 });
-  let saved = false;
   try {
     const rec = await recorder.stop();
     if (!rec || rec.ms < 700 || !rec.blob.size) {
@@ -582,23 +704,23 @@ async function finishRecording() {
       return;
     }
     const text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
-    saved = await handleText(text, 'voice');
-    if (!saved) {
-      input.value = text;
-      input.dispatchEvent(new Event('input'));
-      textInput();
+    if (await reviewVoice(text)) {
+      setMic('idle');
+      showCapture(false);
     }
+    else { input.value = text; input.dispatchEvent(new Event('input')); keyboardFallback(); }
   } catch (e) {
     recorder.cancel();
+    keyboardFallback();
     status(`${e.message}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 9000 });
   } finally {
     setMic('idle');
-    if (saved) showCapture(false);
   }
 }
 
 function keyboardFallback() {
   // Синхронно с нажатием: Safari не всегда открывает клавиатуру после await.
+  voiceFromKeyboard = true;
   textInput();
   status('Нажмите микрофон на клавиатуре iPhone. Микрофон ODIS настраивается в «Мозг (ИИ)».', { ms: 10000 });
 }
