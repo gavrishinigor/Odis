@@ -490,7 +490,6 @@ html { background: var(--outside); }
 }
 .month-bar { display: flex; gap: 3px; align-items: center; padding-inline: 3px 0; }
 .month-heading { flex: 1; min-width: 0; }
-.month-kicker { display: block; margin-bottom: 2px; color: var(--quiet); font-size: 9px; font-weight: 750; letter-spacing: .16em; }
 .month-bar h2 { margin: 0; font-size: 19px; font-weight: 720; letter-spacing: -.025em; }
 .month-arrow, .month-today {
   min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none;
@@ -498,7 +497,7 @@ html { background: var(--outside); }
 .month-arrow { flex: 0 0 42px; color: var(--text-2); font-size: 23px; font-weight: 500; background: color-mix(in srgb, var(--chip) 55%, transparent); }
 .month-today { padding-inline: 12px; color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); font-size: 12px; font-weight: 700; }
 .month-weekdays, .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
-.month-weekdays { margin: 13px 0 6px; text-align: center; color: var(--quiet); font-size: 10px; font-weight: 650; }
+.month-weekdays { margin: 13px 0 6px; text-align: center; color: var(--quiet); font-size: 11px; font-weight: 650; }
 .month-day {
   display: grid; place-items: center; grid-template-rows: 20px 14px; align-content: center;
   height: 47px; min-width: 0; padding: 2px 0; border: 1px solid transparent; border-radius: 14px;
