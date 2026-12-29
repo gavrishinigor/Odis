@@ -135,11 +135,16 @@ function clockResult(s, match, hour, minute=0, part='') {
     ? { time:pad(hour)+':'+pad(minute), rest:removePart(s,match) } : null;
 }
 
+// Speech models sometimes emit fused prepositions or nominative ordinal dates.
+const nominativeOrdinals=['','первый','второй','третий','четвертый','пятый','шестой','седьмой','восьмой','девятый','десятый','одиннадцатый','двенадцатый','тринадцатый','четырнадцатый','пятнадцатый','шестнадцатый','семнадцатый','восемнадцатый','девятнадцатый','двадцатый','двадцать первый','двадцать второй','двадцать третий','двадцать четвертый','двадцать пятый','двадцать шестой','двадцать седьмой','двадцать восьмой','двадцать девятый','тридцатый','тридцать первый'];
+const ordinalMap=new Map(nominativeOrdinals.map((v,i)=>[v,i]).filter(([v])=>v));
+const ordinalBeforeMonth=new RegExp('(?<![\\p{L}\\d])('+[...ordinalMap.keys()].sort((a,b)=>b.length-a.length).join('|')+')(?=\\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?!\\p{L}))','giu');
+const normalizeScheduleSpeech=s=>s.replace(/(?<![\p{L}\d])на(послезавтра|завтра|сегодня)(?![\p{L}\d])/giu,'на $1').replace(ordinalBeforeMonth,m=>String(ordinalMap.get(m.toLowerCase())));
 function recordDate(s,today,selectedDate) {
   let m;
   // Числовую дату с дефисом в окончании («1-го января») Safari может
   // записать буквально, а дату со слэшами или пробелами — по-разному.
-  const cleaned=s.replace(/(\d{1,2})[-–](?:го|е)(?=\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))/giu,'$1');
+  const cleaned=normalizeScheduleSpeech(s).replace(/(\d{1,2})[-–](?:го|е)(?=\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))/giu,'$1');
   if ((m=cleaned.match(/(?<![\p{L}\d])(?:(?:на|к|в)\s+)?(\d{1,2})\s+(\d{1,2})\s+(20\d{2})(?!\d)/u))) {
     const due=m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
     if (isISO(due)) return {due,rest:removePart(cleaned,m)};
@@ -191,25 +196,52 @@ function recordTime(s) {
 // «запиши записать видео» должно сохранить именно «Записать видео».
 const capturePrefix=/^\s*(?:(?:но|а|и|только|именно|пожалуйста|мне)(?!\p{L})[\s,.:;—–-]+)*(?:(?:запиши(?:те)?|добавь(?:те)?|создай(?:те)?|поставь(?:те)?|внеси|занеси|запланируй|напомни|назначь)(?!\p{L})[\s,.:;—–-]*(?:мне[\s,.:;—–-]+)?|сделай(?:те)?\s+(?:мне\s+)?(?=(?:заметку|запись|напоминание|задачу)(?!\p{L})))[\s,.:;—–-]*/iu;
 const captureSuffix=/[\s,;—–-]+(?:(?:но|а|только|пожалуйста|мне)[\s,.:;—–-]+)*(?:запиши(?:те)?|добавь(?:те)?|внеси|напомни)(?:\s+мне)?[\s,.!?;:—–-]*$/iu;
-const labelPrefix=/^(?:задачу|заметку|напоминание|событие|новую\s+запись|запись)(?=\s|[:—–-])[\s,.:;—–-]*/iu;
+const labelPrefix=/^(?:задачу|заметку|задача|заметка|напоминание|событие|новую\s+запись|запись)(?=\s|[:—–-])[\s,.:;—–-]*/iu;
 const titledPrefix=/^(?:задача|заметка|напоминание|событие|запись)\s*[:—–-][\s,.:;—–-]*/iu;
 const calendarPattern=/(?<![\p{L}\d])(?:без\s+(?:(?:google|гугл)\s+)?календаря|не\s+в\s+(?:(?:google|гугл)\s+)?календарь|только\s+в\s+odis|в\s+(?:(?:google|гугл)\s+)?календарь)(?!\p{L})/giu;
 const knownFolderPattern=/(?<![\p{L}\d])в\s+папк[ау]\s+["«]?(?:дом|дома|домашние|работа|работу|рабочее|здоровье|здоровья|близкие|близких|семья)(?!\p{L})["»]?/giu;
 const trimTitle = text => text.trim().replace(/^[\s,.:;!?—–-]+|[\s,.:;!?—–-]+$/gu,'');
-const cleanRecordTitle = text => {
-  let body=trimTitle(text);
+// Категории «задача» и «заметка» больше не являются полями. Убираем
+// их только в роли служебного заголовка/оболочки, а не в содержании
+// «прочитать заметку», «решить задачу» или «задача оказалась сложной».
+const bareCategory=/^(?:задача|заметка)(?=[\s,:;—–-])[\s,.:;—–-]*/iu;
+const actionAfterLabel=/^(?:[\p{L}-]+(?:ть|ти|чь)(?!\p{L})|(?:купи|позвони|проверь|сверь|сделай|прочитай|посмотри|отправь|возьми|забери|иди|поезжай)(?!\p{L}))/iu;
+const categoryPredicate=/^(?:лежит|лежала|лежал|оказал(?:ась|ся)|была|был|есть|будет|выполнена|создана|сделана|нужна|важна|полезна|сложная|сложна|легкая|легка|находится|содержит)(?!\p{L})/iu;
+const cleanRecordTitle = (text,scheduled=false) => {
+  let body=trimTitle(text), command=false;
+  // Whisper иногда сначала пишет «Заметка:», а потом команду «запиши».
+  const before=body.match(bareCategory);
+  if(before){
+    const remainder=trimTitle(body.slice(before[0].length));
+    if(capturePrefix.test(remainder)||actionAfterLabel.test(remainder)||titledPrefix.test(body))body=remainder;
+  }
   const prefix=body.match(capturePrefix);
-  if(prefix){body=trimTitle(body.slice(prefix[0].length));body=trimTitle(body.replace(labelPrefix,''));}
-  else body=trimTitle(body.replace(titledPrefix,''));
+  if(prefix){
+    command=true;
+    body=trimTitle(body.slice(prefix[0].length));
+    // Accusative label is the command's object; nominative is often an
+    // ASR-produced heading. A clear noun-as-subject predicate is content.
+    const label=body.match(labelPrefix);
+    if(label){
+      const remaining=trimTitle(body.slice(label[0].length));
+      if(!/^(?:задача|заметка)(?!\p{L})/iu.test(body)||!categoryPredicate.test(remaining))body=remaining;
+    }
+  }else body=trimTitle(body.replace(titledPrefix,''));
   // Последнее «запиши» после самой фразы тоже служебное.
   body=trimTitle(body.replace(captureSuffix,''));
+  if(command||scheduled){
+    body=trimTitle(body.replace(/[,;:—–]\s*(?:задача|заметка)\s*[,;:—–]\s*/giu, ', '));
+    // Конечный именительный ярлык после содержания — не новая категория.
+    // Винительный падеж («прочитать заметку») никогда не удаляем.
+    body=trimTitle(body.replace(/(?:[,;:—–]\s*|\s+)(?:задача|заметка)(?!\p{L})$/iu,''));
+  }
   return cap(body);
 };
 
 function scheduleOnly(segment,today,fallback){
   const d=recordDate(segment,today,fallback), t=recordTime(d.rest);
   if(!d.due&&!t.time)return false;
-  const remains=cleanRecordTitle(t.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' '));
+  const remains=cleanRecordTitle(t.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' '),Boolean(d.due||t.time));
   return !remains || /^(?:но|а|и|только|именно|пожалуйста|мне)$/iu.test(remains);
 }
 
@@ -246,7 +278,7 @@ export async function prepareUnifiedRecords({text,today,selectedDate}) {
     const folders=[...new Set(mentionedFolders(segment))];
     const routes=[...new Set(calendarRoutes(segment))];
     const rawTitle=clock.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' ').replace(/\s+/g,' ').trim();
-    const title=cleanRecordTitle(rawTitle)||'Запись';
+    const title=cleanRecordTitle(rawTitle,Boolean(date.due||clock.time))||'Запись';
     const remind=/^(?:пожалуйста[, ]+)?(?:напомни(?:ть)?|(?:(?:запиши|добавь|создай|поставь)\s+)?напоминание)(?!\p{L})/iu.test(rawTitle.replace(/^[\s,.:;—–-]+/u,''));
     records.push({type:'add',kind:'record',title,due:date.due||fallback,time:clock.time,folder:folders.length===1?folders[0]:null,calendar:routes.length===1?routes[0]:routes.length===0&&remind?true:null,segment,
       // Explicit dates/time remain intact even when the recognition is uncertain.

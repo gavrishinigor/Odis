@@ -1,7 +1,8 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.7.5'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.8.0'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
+const ASR_CACHE = 'odis-asr-whisper-base-27a07b4-v1';
 const SHELL = [
   './',
   'index.html',
@@ -13,6 +14,8 @@ const SHELL = [
   'js/settings.js',
   'js/howto.js',
   'js/voice.js',
+  'js/local-asr.js',
+  'js/local-asr-worker.js',
   'js/version.js',
   'js/theme.js',
   'js/google.js',
@@ -53,6 +56,17 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // API провайдера и прочее — мимо кэша
   if (url.searchParams.has('odis-check')) return; // всегда проверяем свежую версию с сети
+  // Large, pinned speech assets are lazy-downloaded once and survive app updates.
+  if (url.pathname.includes('/asr/')) {
+    e.respondWith(caches.open(ASR_CACHE).then(async cache=>{
+      const cached=await cache.match(req,{ignoreSearch:true});
+      if(cached)return cached;
+      const response=await fetch(req);
+      if(response.ok) { try { await cache.put(req,response.clone()); } catch { /* low storage: still run online */ } }
+      return response;
+    }));
+    return;
+  }
 
   // Страница: сначала сеть (чтобы обновления приходили), без сети — из кэша.
   if (req.mode === 'navigate') {

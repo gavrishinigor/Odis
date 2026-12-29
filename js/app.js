@@ -2,8 +2,8 @@
 import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
 import { prepareUnifiedRecords } from './core/assistant.js';
-import { brainReady } from './core/brain.js';
-import { Recorder, NativeSpeechRecorder, nativeSpeechSupported, transcribe, voiceSupported, micErrorText } from './voice.js';
+import { Recorder, voiceSupported, micErrorText } from './voice.js';
+import { localAsrSupported, localTranscribe } from './local-asr.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
@@ -510,10 +510,8 @@ async function saveVoice(text, { partial = false, source = 'voice' } = {}) {
 }
 
 const recorder = new Recorder({ onEnd: () => {
-  if (captureMethod === 'proxy' && mic.dataset.state === 'rec') void finishRecording();
+  if (mic.dataset.state === 'rec') void finishRecording();
 } });
-let speech = null;
-let captureMethod = null;
 let captureDate = null;
 let recTick = null;
 let recLimit = null;
@@ -523,7 +521,7 @@ const pendingCaptures = []; // raw audio/text stays in memory until saved or the
 
 function showPendingCapture(reason = '') {
   if (!pendingCaptures.length) return;
-  status((reason ? reason + ' ' : '') + 'Неотправленная запись сохранена до закрытия приложения. ' +
+  status((reason ? reason + ' ' : '') + 'Аудиозапись сохранена на устройстве до закрытия приложения. ' +
     (pendingCaptures.length > 1 ? 'Записей: ' + pendingCaptures.length + '. ' : ''), { error: true, ms: 0 });
   const retry = h('button.snack-btn', { type: 'button', onclick: () => void retryCapture() }, 'Повторить');
   $('dockStatus').append(retry);
@@ -538,15 +536,11 @@ function holdCapture(entry, reason) {
 async function retryCapture() {
   if (busy || openingMic || mic.dataset.state !== 'idle' || !pendingCaptures.length) return;
   const entry = pendingCaptures[0];
-  if (entry.blob && !entry.text && !brainReady(app.state.settings, app.secrets).ok) {
-    showPendingCapture('Проверьте явное согласие и настройки «Мозг (ИИ)».');
-    return;
-  }
   setMic('busy');
   captureDate = entry.date;
   status('Повторно обрабатываю запись…', { ms: 0 });
   try {
-    if (!entry.text) entry.text = await transcribe({ blob: entry.blob, settings: app.state.settings, secrets: app.secrets });
+    if (!entry.text) entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
     if (await saveVoice(entry.text, { partial: entry.partial })) {
       pendingCaptures.shift();
       $('dock').dataset.pendingCapture = String(Boolean(pendingCaptures.length));
@@ -558,6 +552,16 @@ async function retryCapture() {
     captureDate = null;
     setMic('idle');
   }
+}
+
+function localAsrProgress(progress) {
+  const phase = progress?.status || progress?.type || '';
+  const percent = Number(progress?.progress ?? progress?.percent);
+  const message = phase === 'decode' ? 'Подготавливаю запись…'
+    : phase === 'progress' && Number.isFinite(percent) ? 'Загружаю локальную модель: ' + Math.round(percent) + '%…'
+    : ['download', 'initiate', 'model', 'loading'].includes(phase) ? 'Загружаю локальную модель…'
+    : 'Распознаю речь на устройстве…';
+  status(message, { ms: 0 });
 }
 
 function setMic(state) {
@@ -573,37 +577,20 @@ mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
-  const ready = brainReady(app.state.settings, app.secrets);
-  if (!nativeSpeechSupported() && (!voiceSupported() || !ready.ok)) {
-    status('Голосовое распознавание недоступно. Включите Siri и диктовку или настройте сервис в «Мозг (ИИ)». Ручной ввод: «+» в плане дня.', { error: true, ms: 10000 });
+  if (!voiceSupported() || !localAsrSupported()) {
+    status('Для локальной диктовки нужен современный Safari или Chrome с доступом к микрофону. Ручной ввод: «+» в плане дня.', { error: true, ms: 10000 });
     return;
   }
   openingMic = true;
-  setMic('opening'); // block service-worker reload and accidental stop during permission prompt
-  status('Включаю микрофон…', {ms:0});
+  setMic('opening');
+  status('Включаю микрофон…', { ms: 0 });
   captureDate = app.view === 'month' ? selectedDate : app.today();
-  function startNative() {
-    captureMethod = 'native';
-    speech = new NativeSpeechRecorder({ onEnd: () => {
-      if (mic.dataset.state === 'rec') void finishRecording();
-    } });
-    speech.start(); // synchronously in the original click when possible
-  }
-  // Configured and explicitly consented audio transcription is preferred.
   try {
-    if (ready.ok && voiceSupported()) {
-      captureMethod = 'proxy';
-      try { await recorder.start(); }
-      catch(error) {
-        recorder.cancel();
-        if (!nativeSpeechSupported()) throw error;
-        startNative(); // if MediaRecorder is unavailable, try browser speech
-      }
-    } else startNative();
+    // Запись аудио не зависит от Siri, браузерной службы речи или API-ключей.
+    // Распознавание начинается только после явного завершения записи.
+    await recorder.start();
   } catch (e) {
     recorder.cancel();
-    speech = null;
-    captureMethod = null;
     captureDate = null;
     setMic('idle');
     status(micErrorText(e) + '. Проверьте разрешение микрофона в браузере.', { error: true, ms: 8000 });
@@ -622,7 +609,7 @@ mic.addEventListener('click', async () => {
   tick();
   recTick = setInterval(tick, 500);
   recLimit = setTimeout(finishRecording, MAX_REC_MS);
-  if (captureMethod === 'native' && speech?.result || captureMethod === 'proxy' && recorder.result) void finishRecording();
+  if (recorder.result) void finishRecording();
 });
 $('monthVoice').addEventListener('click', () => { showCapture(true); mic.click(); });
 
@@ -635,22 +622,11 @@ async function finishRecording() {
   let entry = null;
   let terminalMessage = '';
   try {
-    if (captureMethod === 'native') {
-      const result = await speech.stop();
-      if (result.cancelled) { status('Запись отменена пользователем.'); return; }
-      if (result.error && !result.text) throw new Error(result.error);
-      if (!result.text) throw new Error('Ничего не расслышал — попробуйте ещё раз');
-      entry = { text: result.text, partial: Boolean(result.error || result.partial), date: captureDate };
-      terminalMessage = result.error || '';
-    } else {
-      const rec = await recorder.stop();
-      if (!rec || !rec.blob.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
-      // Даже короткая или прерванная запись может содержать полезные слова.
-      entry = { blob: rec.blob, partial: Boolean(rec.partial), date: captureDate };
-      terminalMessage = rec.error || '';
-      if (!brainReady(app.state.settings, app.secrets).ok) throw new Error('Проверьте согласие и настройки «Мозг (ИИ)».');
-      entry.text = await transcribe({ blob: entry.blob, settings: app.state.settings, secrets: app.secrets });
-    }
+    const rec = await recorder.stop();
+    if (!rec || !rec.blob.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
+    entry = { blob: rec.blob, partial: Boolean(rec.partial), date: captureDate };
+    terminalMessage = rec.error || '';
+    entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
     if (await saveVoice(entry.text, { partial: entry.partial })) {
       entry = null;
       setMic('idle');
@@ -667,9 +643,7 @@ async function finishRecording() {
       entry = null;
     } else status(e.message + '. Попробуйте снова.', { error: true, ms: 9000 });
   } finally {
-    captureMethod = null;
     captureDate = null;
-    speech = null;
     setMic('idle');
     if (pendingCaptures.length && !$('dockStatus').querySelector('button')) showPendingCapture();
   }

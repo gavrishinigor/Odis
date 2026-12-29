@@ -1,10 +1,9 @@
 // Настройки: «Мозг (ИИ)», резервная копия, хранилище, о приложении.
 import * as S from './core/store.js';
 import { ACCENTS } from './core/store.js';
-import { PROVIDERS, MODEL_HINTS, TRANSCRIBE_HINTS, listModels, pingBrain, modelLabel } from './core/brain.js';
 import { h, ICONS, confirmBox, snackbar } from './ui.js';
 import { APP_VERSION } from './version.js';
-import { howtoNodes } from './howto.js';
+import { localAsrSupported, prefetchLocalAsr } from './local-asr.js';
 import { applyLook } from './theme.js';
 import { looksLikeClientId, REMIND_OPTIONS, ALLDAY_OPTIONS } from './core/gcal.js';
 import { prepare, ready, signIn, signOut, getToken, tokenExpiresAt } from './google.js';
@@ -14,7 +13,6 @@ import { calendarHowto } from './howto.js';
 const $ = (id) => document.getElementById(id);
 let ctx = null;
 let page = 'main';
-let modelsMsg = null; // {ok, text} — итог последней загрузки списка моделей
 
 export function openSettings(app, startPage = 'main') {
   ctx = app;
@@ -41,7 +39,7 @@ function back() {
 
 const PAGES = {
   main: { title: 'Настройки', back: 'Готово', build: () => mainPage() },
-  brain: { title: 'Мозг (ИИ)', back: 'Назад', build: () => brainPage() },
+  dictation: { title: 'Локальная диктовка', back: 'Назад', build: () => dictationPage() },
   look: { title: 'Оформление', back: 'Назад', build: () => lookPage() },
   gcal: { title: 'Google Календарь', back: 'Назад', build: () => gcalPage() },
 };
@@ -52,14 +50,10 @@ function draw() {
   $('settingsBody').replaceChildren(...p.build());
 }
 
-const brain = () => ctx.state.settings.brain;
 const save = () => ctx.persist();
-const masked = (k) => (k ? `•••• ${k.slice(-4)}` : 'не задан');
 
 // ---------- главная страница настроек ----------
 function mainPage() {
-  const b = brain();
-  const brainState = !b.enabled ? 'Выкл' : !ctx.secrets.apiKey ? 'Вкл · нет ключа' : `Вкл · ${b.model}`;
   const look = ctx.state.settings.look;
   const themeName = { auto: 'Авто', light: 'Светлая', dark: 'Тёмная' }[look.theme];
   return [
@@ -79,16 +73,16 @@ function mainPage() {
 
     h('h3.sect-title', {}, 'Помощник'),
     h('div.group.glass', {},
-      h('button.row', { type: 'button', onclick: () => { page = 'brain'; draw(); } },
-        h('span.grow', {}, 'Мозг (ИИ)', h('span.sub', {}, 'Разбор сложных фраз и расшифровка голоса')),
-        h('span.val', {}, brainState),
+      h('button.row', { type: 'button', onclick: () => { page = 'dictation'; draw(); } },
+        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, 'Whisper · русский язык · без API')),
+        h('span.val', {}, 'На устройстве'),
         h('span', { html: ICONS.chev }))),
-    h('p.note', {}, 'Простые фразы («завтра в 9 утра купить клей», «сделано клей») понимаются на телефоне, без интернета и бесплатно.'),
+    h('p.note', {}, 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
 
     h('h3.sect-title', {}, 'Резервная копия'),
     h('div.group.glass', {},
       h('div.block', {},
-        h('p.help', {}, `Записей на устройстве: ${ctx.state.tasks.length}. Копия — файл JSON с записями и настройками. Ключ ИИ в копию не входит.`),
+        h('p.help', {}, `Записей на устройстве: ${ctx.state.tasks.length}. Копия — файл JSON с записями и настройками.`),
         h('div.btn-row', {},
           h('button.btn.small', { type: 'button', onclick: exportCopy }, 'Сохранить копию'),
           h('button.btn.small', { type: 'button', onclick: importCopy }, 'Загрузить копию')))),
@@ -99,7 +93,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'О приложении'),
     h('div.group.glass', {},
       h('div.row', {}, h('span.grow', {}, 'Версия'), h('span.val', {}, APP_VERSION)),
-      h('div.block', {}, h('p.help', {}, 'Записи хранятся только на этом телефоне. Наружу уходит лишь то, что вы разрешили: текст и голос — провайдеру ИИ, если «Мозг» включён.'))),
+      h('div.block', {}, h('p.help', {}, 'Голос распознаётся на вашем устройстве. Google Календарь синхронизируется только при отдельном включении.'))),
   ];
 }
 
@@ -165,162 +159,30 @@ function importCopy() {
   inp.click();
 }
 
-// ---------- «Мозг (ИИ)» ----------
-function brainPage() {
-  const b = brain();
-  const out = [];
-
-  // 1) Включение и согласие
-  const sw = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Включить ИИ', checked: b.enabled });
-  sw.addEventListener('change', async () => {
-    if (sw.checked && !b.consent) {
-      const ok = await confirmBox({
-        title: 'Отправлять текст провайдеру?',
-        text: 'Когда ИИ включён, фразы, которые телефон не понял сам, и записи голоса уходят на сервер выбранного провайдера (ProxyAPI передаёт их дальше модели — OpenAI, Google и др.).\nВместе с ними отправляется только сегодняшняя дата. Список задач не отправляется.\nСогласие можно отозвать здесь же.',
-        ok: 'Разрешить', cancel: 'Не сейчас',
-      });
-      if (!ok) { sw.checked = false; return; }
-      b.consent = true;
+// ---------- Локальная диктовка ----------
+function dictationPage() {
+  const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 100 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
+  const button=h('button.btn.primary',{type:'button'},'Подготовить модель');
+  button.disabled=!localAsrSupported();
+  button.onclick=async()=>{
+    button.disabled=true;
+    document.getElementById('dock').dataset.asrPreparing='true'; // don't reload during installation
+    indicator.textContent='Загружаю модель с ODIS…';
+    try{
+      await prefetchLocalAsr({onProgress:p=>{
+        if(p?.status==='progress') indicator.textContent='Загружаю локальную модель: '+Math.round(p.progress)+'% (текущий файл)';
+        else if(p?.status==='ready') indicator.textContent='Модель готова.';
+      }});
+      indicator.textContent='Модель готова. Диктуйте на главном экране.';
+      if(navigator.storage?.persist) try{await navigator.storage.persist()}catch{}
+    }catch(e){indicator.textContent='Не удалось подготовить модель: '+e.message;}
+    finally{
+      document.getElementById('dock').dataset.asrPreparing='false';
+      button.disabled=false;
     }
-    b.enabled = sw.checked;
-    save();
-    draw();
-  });
-  out.push(h('div.group.glass', {},
-    h('label.row', {},
-      h('span.grow', {}, 'Включить ИИ', h('span.sub', {}, b.enabled ? 'Включён' : 'Выключен — ничего никуда не отправляется')),
-      h('span.switch', {}, sw, h('span.track'), h('span.knob'))),
-    b.consent ? h('div.block', {},
-      h('p.help', {}, 'Согласие на отправку текста и голоса дано.'),
-      h('div.btn-row', {}, h('button.btn.small.danger', { type: 'button', onclick: () => { b.consent = false; b.enabled = false; save(); draw(); snackbar('Согласие отозвано, ИИ выключен'); } }, 'Отозвать согласие'))) : null));
-
-  // 2) Ключ
-  out.push(h('h3.sect-title', {}, 'API-ключ'));
-  const keyInput = h('input.input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-…', 'aria-label': 'API-ключ' });
-  const showBtn = h('button.btn.small', { type: 'button', onclick: () => {
-    keyInput.type = keyInput.type === 'password' ? 'text' : 'password';
-    showBtn.textContent = keyInput.type === 'password' ? 'Показать' : 'Скрыть';
-  } }, 'Показать');
-  const pasteBtn = h('button.btn.small', { type: 'button', onclick: async () => {
-    try { keyInput.value = (await navigator.clipboard.readText()).trim(); }
-    catch { snackbar('Вставка не разрешена — нажмите в поле и выберите «Вставить»'); keyInput.focus(); }
-  } }, 'Вставить');
-  const saveKeyBtn = h('button.btn.small.primary', { type: 'button', onclick: async () => {
-    const k = keyInput.value.trim();
-    if (!k) { keyInput.focus(); return; }
-    if (!ctx.saveSecrets(k)) { snackbar('Не удалось сохранить ключ. Повторите попытку.'); return; }
-    keyInput.value = '';
-    snackbar(`Ключ сохранён: ${masked(k)}`);
-    await refreshModels({ quiet: false });
-  } }, 'Сохранить');
-  out.push(h('div.group.glass', {},
-    h('div.block', {},
-      h('p.help', {}, `Сейчас: ${masked(ctx.secrets.apiKey)}. Ключ хранится только на этом телефоне и не попадает в резервную копию.`),
-      keyInput,
-      h('div.btn-row', {}, showBtn, pasteBtn, saveKeyBtn),
-      ctx.secrets.apiKey ? h('div.btn-row', {}, h('button.btn.small.danger', { type: 'button', onclick: async () => {
-        if (!(await confirmBox({ title: 'Удалить ключ?', text: 'ИИ перестанет работать, пока не вставите ключ снова.', ok: 'Удалить', danger: true }))) return;
-        if (!ctx.saveSecrets('')) { snackbar('Не удалось удалить ключ. Повторите попытку.'); return; }
-        draw();
-      } }, 'Удалить ключ')) : null)));
-
-  // 3) Провайдер
-  out.push(h('h3.sect-title', {}, 'Провайдер'));
-  const provSel = h('select.input', { 'aria-label': 'Провайдер' },
-    Object.entries(PROVIDERS).map(([id, p]) => h('option', { value: id, selected: b.provider === id }, p.name)));
-  provSel.addEventListener('change', () => {
-    b.provider = provSel.value;
-    if (b.provider === 'proxyapi') b.baseUrl = PROVIDERS.proxyapi.baseUrl;
-    b.chatModels = []; b.transcribeModels = []; b.modelsFetchedAt = null;
-    save(); draw();
-  });
-  const urlInput = h('input.input', { type: 'url', value: b.baseUrl, placeholder: 'https://…/v1', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Адрес API', readOnly: b.provider === 'proxyapi' });
-  urlInput.addEventListener('change', () => { b.baseUrl = urlInput.value.trim(); save(); });
-  out.push(h('div.group.glass', {}, h('div.block', {},
-    provSel, urlInput,
-    h('p.help', {}, b.provider === 'proxyapi' ? 'Адрес ProxyAPI подставлен (по документации proxyapi.ru).' : 'Любой OpenAI-совместимый адрес, обычно заканчивается на /v1.'))));
-
-  // 4–5) Модели
-  out.push(h('h3.sect-title', {}, 'Модели'));
-  out.push(h('div.group.glass', {},
-    modelPicker('Модель для текста', 'model', b.chatModels, MODEL_HINTS,
-      'По умолчанию openai/gpt-4o-mini — недорогая. Пометки «дешевле/дороже» — относительно неё; точные цены смотрите в кабинете ProxyAPI.'),
-    modelPicker('Модель для голоса (расшифровка)', 'transcribeModel', b.transcribeModels, TRANSCRIBE_HINTS,
-      'Расшифровка у ProxyAPI есть (/audio/transcriptions). Если ключ не настроен, центральный микрофон использует распознавание браузера. При недоступности распознавания настройте сервис или введите текст отдельно.'),
-    h('div.block', {},
-      h('p.help', {}, b.modelsFetchedAt ? `Список получен от провайдера: ${b.chatModels.length} моделей для текста.` : 'Список моделей ещё не получен — можно ввести название вручную.'),
-      modelsMsg ? h(`div.plate.${modelsMsg.ok === null ? 'info' : modelsMsg.ok ? 'ok' : 'bad'}`, {}, modelsMsg.text) : null,
-      h('div.btn-row', {}, h('button.btn.small', { type: 'button', onclick: () => refreshModels({ quiet: false }) }, 'Обновить список')))));
-
-  // 6) Проверка
-  out.push(h('h3.sect-title', {}, 'Проверка'));
-  const plate = h('div.plate.info', {}, 'Нажмите, чтобы отправить тестовый запрос «ок».');
-  const pingBtn = h('button.btn.primary', { type: 'button', onclick: async () => {
-    pingBtn.disabled = true;
-    plate.className = 'plate info';
-    plate.textContent = 'Проверяю…';
-    const r = await pingBrain({ settings: ctx.state.settings, secrets: ctx.secrets });
-    plate.className = `plate ${r.ok ? 'ok' : 'bad'}`;
-    plate.textContent = r.ok ? `✓ ${r.message}` : r.message;
-    pingBtn.disabled = false;
-  } }, 'Проверить подключение');
-  out.push(h('div.group.glass', {}, h('div.block', {}, pingBtn, plate)));
-
-  // 7) Инструкция
-  out.push(h('h3.sect-title', {}, 'Помощь'));
-  out.push(h('div.group.glass', {},
-    h('details.disclosure', {},
-      h('summary.row', {}, h('span.grow', {}, 'Как подключить'), h('span', { html: ICONS.chev })),
-      h('div.block.howto', {}, howtoNodes()))));
-  out.push(h('p.note', {}, 'Дальше всё работает само: выбранная модель запоминается. Меню нужно только чтобы сменить модель.'));
-  return out;
+  };
+  return [h('h3.sect-title',{},'Whisper Base'), h('div.group.glass',{},h('div.block',{},h('p.help',{},'Русская речь распознаётся нейросетью на телефоне. Ключи, учётные записи и сервер распознавания не нужны.'),indicator,button))];
 }
-
-function modelPicker(label, key, list, hints, help) {
-  const b = brain();
-  const options = [...new Set([...(list.length ? list : hints), b[key]].filter(Boolean))];
-  const sel = h('select.input', { 'aria-label': label },
-    options.map((m) => h('option', { value: m, selected: m === b[key] }, modelLabel(m))),
-    h('option', { value: '__manual' }, 'Ввести вручную…'));
-  const manual = h('input.input', { type: 'text', placeholder: 'вендор/модель, например openai/gpt-4o-mini', autocapitalize: 'off', spellcheck: 'false', hidden: true, 'aria-label': `${label} вручную` });
-  sel.addEventListener('change', () => {
-    if (sel.value === '__manual') { manual.hidden = false; manual.value = b[key]; manual.focus(); return; }
-    manual.hidden = true;
-    b[key] = sel.value;
-    if (key === 'model') b.modelChosen = true;
-    save();
-  });
-  manual.addEventListener('change', () => {
-    const v = manual.value.trim();
-    if (!v) return;
-    b[key] = v;
-    if (key === 'model') b.modelChosen = true;
-    save();
-    draw();
-  });
-  return h('div.block', {}, h('span.lbl', {}, label), sel, manual, h('p.help', {}, help));
-}
-
-async function refreshModels({ quiet }) {
-  const b = brain();
-  modelsMsg = { ok: null, text: 'Загружаю список моделей…' };
-  if (page === 'brain') draw();
-  const r = await listModels({ settings: ctx.state.settings, secrets: ctx.secrets });
-  if (r.ok) {
-    b.chatModels = r.chat;
-    b.transcribeModels = r.transcribe;
-    b.modelsFetchedAt = new Date().toISOString();
-    if (r.chat.length && !r.chat.includes(b.model)) {
-      b.model = r.chat.find((m) => m === 'openai/gpt-4o-mini') || r.chat.find((m) => /gpt-4o-mini|gpt-5-nano/i.test(m)) || b.model;
-    }
-    save();
-    modelsMsg = { ok: true, text: `Моделей для текста: ${r.chat.length}, для голоса: ${r.transcribe.length}` };
-  } else {
-    modelsMsg = quiet ? null : { ok: false, text: `Список не получен: ${r.message}. Можно ввести модель вручную.` };
-  }
-  if (page === 'brain') draw();
-}
-
 // ---------- «Оформление» ----------
 function lookPage() {
   const look = ctx.state.settings.look;
