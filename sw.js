@@ -1,8 +1,8 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.8.0'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.8.1'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
-const ASR_CACHE = 'odis-asr-whisper-base-27a07b4-v1';
+const ASR_CACHE = 'odis-asr-vosk-ru-0.22-v1';
 const SHELL = [
   './',
   'index.html',
@@ -15,7 +15,6 @@ const SHELL = [
   'js/howto.js',
   'js/voice.js',
   'js/local-asr.js',
-  'js/local-asr-worker.js',
   'js/version.js',
   'js/theme.js',
   'js/google.js',
@@ -45,7 +44,7 @@ self.addEventListener('message', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('odis-shell-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => (k.startsWith('odis-shell-') && k !== CACHE) || (k.startsWith('odis-asr-') && k !== ASR_CACHE)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

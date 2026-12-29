@@ -17,43 +17,36 @@ test('локальный декодер: запасной AudioContext, если
   assert.deepEqual(Array.from(result),[0.25,0.5]);
   assert.equal(closed,1);
 });
-test('Worker получает только PCM через Transferable; прогресс и текст возвращаются локально',async()=>{
-  const calls=[];
-  class FakeWorker{
-    postMessage(message,transfer){
-      calls.push({message,transfer});
-      queueMicrotask(()=>{
-        this.onmessage({data:{type:'progress',id:message.id,progress:{status:'progress',progress:60}}});
-        this.onmessage({data:{type:message.type==='prefetch'?'ready':'result',id:message.id,text:'  Купить хлеб  '}});
-      });
+test('Vosk: сегменты до паузы и после неё сохраняются, модель загружается один раз',async()=>{
+  let loads=0, removes=0;
+  class Recognizer{
+    constructor(){this.handlers={};this.n=0;}
+    on(type,fn){this.handlers[type]=fn}
+    acceptWaveformFloat(pcm,rate){
+      assert.equal(rate,16000);assert.ok(pcm instanceof Float32Array);
+      this.n++;
+      queueMicrotask(()=>this.n===1?this.handlers.result({result:{text:'Купить хлеб'}}):this.handlers.partialresult({result:{partial:'и молоко'}}));
     }
+    retrieveFinalResult(){queueMicrotask(()=>this.handlers.result({result:{text:'и молоко'}}))}
+    remove(){removes++}
   }
-  const asr=createLocalAsr({workerFactory:()=>new FakeWorker(),decode:async()=>new Float32Array([0.25,0.5]),timeoutMs:1000});
-  const progress=[];
-  await asr.prefetch({onProgress:p=>progress.push(p.status)});
-  const text=await asr.transcribe(new Blob(['audio']),{onProgress:p=>progress.push(p.status)});
-  assert.equal(text,'Купить хлеб');
-  assert.deepEqual(progress,['progress','decode','model','progress']);
-  assert.equal(calls[0].message.type,'prefetch');
-  assert.equal(calls[1].message.type,'transcribe');
-  assert.ok(calls[1].message.audio instanceof Float32Array);
-  assert.equal(calls[1].transfer[0],calls[1].message.audio.buffer);
+  const asr=createLocalAsr({modelLoader:async()=>{loads++;return {KaldiRecognizer:Recognizer}},decode:async()=>new Float32Array(20000).fill(.25),timeoutMs:1000});
+  await asr.prefetch();
+  assert.equal(await asr.transcribe(new Blob(['audio'])),'Купить хлеб и молоко');
+  assert.equal(loads,1);assert.equal(removes,1);
 });
-test('сбой Worker сбрасывает движок; повтор может использовать тот же Blob',async()=>{
-  let attempts=0;
-  class Worker{
-    postMessage(message){
-      queueMicrotask(()=>{
-        if(attempts===1)this.onerror({message:'local engine failed'});
-        else this.onmessage({data:{type:'result',id:message.id,text:'Повтор успешен'}});
-      });
-    }
-    terminate(){}
+test('Vosk: ошибка сбрасывает модель, а запись доступна повторно',async()=>{
+  let attempts=0,terminated=0;
+  class Recognizer{
+    constructor(){this.handlers={}}
+    on(type,fn){this.handlers[type]=fn}
+    acceptWaveformFloat(){queueMicrotask(()=>attempts===1?this.handlers.error({error:'local engine failed'}):this.handlers.partialresult({}))}
+    retrieveFinalResult(){queueMicrotask(()=>this.handlers.result({result:{text:'Повтор успешен'}}))}
+    remove(){}
   }
-  const asr=createLocalAsr({workerFactory:()=>{attempts++;return new Worker();},decode:async()=>new Float32Array([1]),timeoutMs:1000});
+  const asr=createLocalAsr({modelLoader:async()=>{attempts++;return {KaldiRecognizer:Recognizer,terminate(){terminated++}}},decode:async()=>new Float32Array(16000).fill(.2),timeoutMs:1000});
   const blob=new Blob(['audio']);
   await assert.rejects(asr.transcribe(blob),/local engine failed/);
   assert.equal(await asr.transcribe(blob),'Повтор успешен');
-  assert.equal(attempts,2);
-  assert.equal(blob.size,5);
+  assert.equal(attempts,2);assert.equal(terminated,1);assert.equal(blob.size,5);
 });

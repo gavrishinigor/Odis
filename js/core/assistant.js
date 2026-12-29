@@ -170,11 +170,23 @@ function recordDate(s,today,selectedDate) {
   return {due:null,rest:s};
 }
 
-function recordTime(s) {
+function recordTime(s, scheduled=false) {
   let m, info;
   // 12:00 / 12.00 / 12:30; even without «в» or «на».
   m=s.match(/(?<![\p{L}\d])(?:(?:в|на|к|до|около)\s+)?(\d{1,2})\s*[:.]\s*(\d{1,2})(?![\p{L}\d]|\s*[./]\d)(?:\s+(утра|дня|вечера|ночи)(?!\p{L}))?/iu);
   if(m&&(info=clockResult(s,m,+m[1],+m[2],m[3]?.toLowerCase())))return info;
+  // Compact clock on a dated record: 2145, 21 45, «двадцать один
+  // сорок пять». The time can be at the end, not necessarily after «в».
+  // A bare four-digit identifier in an undated title remains content.
+  const compact=s.match(/(?<![\p{L}\d])(?:в|на|к|до)\s+([01]\d|2[0-3])([0-5]\d)(?![\p{L}\d])/iu);
+  if(compact&&(info=clockResult(s,compact,+compact[1],+compact[2])))return info;
+  if(scheduled||/^(?:заметка|задача|запись|запиши|напомни)(?!\p{L})/iu.test(s)){
+    const atEnd='(?=[\\s,.!?;—–-]*$)';
+    m=s.match(new RegExp(boundary+'([01]\\d|2[0-3])([0-5]\\d)'+atEnd,'iu'));
+    if(m&&!/(?:модель|номер|код|артикул|заказ|дом|квартира|год)\s*$/iu.test(s.slice(0,m.index))&&(info=clockResult(s,m,+m[1],+m[2])))return info;
+    m=s.match(new RegExp(boundary+'(?:(?:в|на|к|до|около)\\s+)?('+recordHour+')\\s+(?:час(?:а|ов)?\\s+)?('+minuteWords+')'+endWord+'(?:\\s+минут(?:у|ы)?)?(?:\\s+(утра|дня|вечера|ночи)'+endWord+')?'+atEnd,'iu'));
+    if(m&&!/(?:модель|номер|код|артикул|заказ|дом|квартира|год|купить|взять)\s*$/iu.test(s.slice(0,m.index))&&(info=clockResult(s,m,recNumber(m[1]),recNumber(m[2]),m[3]?.toLowerCase())))return info;
+  }
   // Safari: «на 12 00», «в двенадцать тридцать», «в 12 часов 30 минут»,
   // «на двенадцать ноль ноль», «в 7 30 вечера».
   const spoken=new RegExp(boundary+'(?:в|на|к|до|около)\\s+('+recordHour+')\\s+(?:час(?:а|ов)?\\s+)?('+minuteWords+')'+endWord+'(?:\\s+минут(?:у|ы)?)?(?:\\s+(утра|дня|вечера|ночи)'+endWord+')?(?!\\s+(?:кг|килограмм\\p{L}*|метр\\p{L}*|квадрат\\p{L}*|м[²2]?|рубл\\p{L}*)'+endWord+')','iu');
@@ -213,7 +225,7 @@ const cleanRecordTitle = (text,scheduled=false) => {
   const before=body.match(bareCategory);
   if(before){
     const remainder=trimTitle(body.slice(before[0].length));
-    if(capturePrefix.test(remainder)||actionAfterLabel.test(remainder)||titledPrefix.test(body))body=remainder;
+    if(capturePrefix.test(remainder)||actionAfterLabel.test(remainder)||titledPrefix.test(body)||(scheduled&&!categoryPredicate.test(remainder)))body=remainder;
   }
   const prefix=body.match(capturePrefix);
   if(prefix){
@@ -239,7 +251,7 @@ const cleanRecordTitle = (text,scheduled=false) => {
 };
 
 function scheduleOnly(segment,today,fallback){
-  const d=recordDate(segment,today,fallback), t=recordTime(d.rest);
+  const d=recordDate(segment,today,fallback), t=recordTime(d.rest,Boolean(d.due));
   if(!d.due&&!t.time)return false;
   const remains=cleanRecordTitle(t.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' '),Boolean(d.due||t.time));
   return !remains || /^(?:но|а|и|только|именно|пожалуйста|мне)$/iu.test(remains);
@@ -273,8 +285,8 @@ export async function prepareUnifiedRecords({text,today,selectedDate}) {
     // Если человек повторил день/час при уточнении, не оставляем эти слова
     // в названии. Противоречащие значения сохраняем в тексте, не угадывая.
     if(date.due){const repeat=recordDate(date.rest,today,fallback);if(repeat.due===date.due)date.rest=repeat.rest;}
-    const clock=recordTime(date.rest);  // дата обязательно извлечена первой
-    if(clock.time){const repeat=recordTime(clock.rest);if(repeat.time===clock.time)clock.rest=repeat.rest;}
+    const clock=recordTime(date.rest,Boolean(date.due));  // дата обязательно извлечена первой
+    if(clock.time){const repeat=recordTime(clock.rest,Boolean(date.due));if(repeat.time===clock.time)clock.rest=repeat.rest;}
     const folders=[...new Set(mentionedFolders(segment))];
     const routes=[...new Set(calendarRoutes(segment))];
     const rawTitle=clock.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' ').replace(/\s+/g,' ').trim();

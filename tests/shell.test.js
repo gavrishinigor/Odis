@@ -115,15 +115,15 @@ test('двойной тап не меняет размеры рабочего с
 });
 
 test('локальная диктовка использует единственный собственный источник, а веса поставляются с ODIS',()=>{
-  const worker=read('js/local-asr-worker.js');
+  const worker=read('js/local-asr.js');
   const app=read('js/app.js');
-  assert.match(worker,/env\.allowRemoteModels = false/);
-  assert.match(worker,/url\.origin !== self\.location\.origin/);
+  assert.match(worker,/Vosk\.Model/);
+  assert.match(worker,/url\.origin!==globalThis\.location\.origin/);
   assert.match(app,/localTranscribe\(/);
   assert.doesNotMatch(app,/new NativeSpeechRecorder|await transcribe\(/);
   assert.match(read('sw.js'),/ASR_CACHE/);
   assert.match(read('.github/workflows/pages.yml'),/icons asr _site/);
-  for(const file of ['asr/runtime/transformers.min.js','asr/runtime/ort-wasm-simd-threaded.jsep.wasm','asr/models/whisper-base/onnx/encoder_model_quantized.onnx','asr/models/whisper-base/onnx/decoder_model_merged_quantized.onnx']){
+  for(const file of ['asr/vosk/vosk.js','asr/vosk/ru-small-0.22.tar.gz','asr/vosk/LICENSE']){
     assert.ok(existsSync(join(ROOT,file)),file+' missing');
   }
 });

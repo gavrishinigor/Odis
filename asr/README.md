@@ -1,12 +1,8 @@
-# Локальное распознавание ODIS
-
-Выпуск Transformers.js 3.8.1 (Apache-2.0) и входящий в него ONNX Runtime Web (MIT) сохранены как статические файлы, без CDN при запуске. Модель Whisper Base multilingual, ONNX int8, источник onnx-community/whisper-base, точная ревизия 27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c, Apache-2.0 согласно карточке модели. Исходная Whisper: OpenAI, MIT.
-Распознавание выполняется внутри Web Worker на устройстве (WASM SIMD, один поток). Аудио не покидает устройство. При первом запуске загружаются файлы со своего GitHub Pages, затем кэшируются. Без сетевых API и API-ключей.
-
-Источники:
-- https://github.com/huggingface/transformers.js/tree/3.8.1
-- https://huggingface.co/onnx-community/whisper-base/tree/27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c
-- https://github.com/openai/whisper
-- https://github.com/microsoft/onnxruntime
-
-Проверка релиза 0.8.0: в Chrome на Mac записан поток MediaRecorder (audio/mp4) русской синтетической фразы «На сегодня в двадцать два часа запиши посмотреть фильм». Локальный Worker вернул «на сегодня в 22 часа запиши посмотреть фильм», парсер сохранил «Посмотреть фильм», 29.12.2026, 22:00. После остановки HTTP-сервера новый Worker повторно распознал ту же запись из Service Worker Cache без сети. Реальный микрофон и производительность iPhone проверяет владелец.
+# Local speech recognition
+ODIS 0.8.1 uses Vosk Russian small 0.22 (Apache-2.0), via vosk-browser 0.0.8 (Apache-2.0).
+The original model archive SHA256: 961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4.
+Source: https://alphacephei.com/vosk/models ; mirror: https://huggingface.co/rhasspy/vosk-models/tree/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru .
+Runtime source: https://registry.npmjs.org/vosk-browser/-/vosk-browser-0.0.8.tgz
+https://github.com/ccoreilly/vosk-browser ; https://github.com/alphacep/vosk-api .
+Original files are repacked without model changes (Vosk browser requires model/ in gzip tar).
+Runtime and model are served solely from ODIS and cached for offline use.

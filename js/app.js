@@ -3,7 +3,7 @@ import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
 import { prepareUnifiedRecords } from './core/assistant.js';
 import { Recorder, voiceSupported, micErrorText } from './voice.js';
-import { localAsrSupported, localTranscribe } from './local-asr.js';
+import { localAsrSupported, localTranscribe, prefetchLocalAsr } from './local-asr.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
@@ -589,6 +589,8 @@ mic.addEventListener('click', async () => {
     // Запись аудио не зависит от Siri, браузерной службы речи или API-ключей.
     // Распознавание начинается только после явного завершения записи.
     await recorder.start();
+    // Warm the local decoder while the user speaks; never delay microphone capture.
+    void prefetchLocalAsr().catch(()=>{});
   } catch (e) {
     recorder.cancel();
     captureDate = null;

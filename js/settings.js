@@ -74,7 +74,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'Помощник'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'dictation'; draw(); } },
-        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, 'Whisper · русский язык · без API')),
+        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, 'Vosk · русский язык · без API')),
         h('span.val', {}, 'На устройстве'),
         h('span', { html: ICONS.chev }))),
     h('p.note', {}, 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
@@ -161,7 +161,7 @@ function importCopy() {
 
 // ---------- Локальная диктовка ----------
 function dictationPage() {
-  const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 100 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
+  const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 52 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
   const button=h('button.btn.primary',{type:'button'},'Подготовить модель');
   button.disabled=!localAsrSupported();
   button.onclick=async()=>{
@@ -181,7 +181,7 @@ function dictationPage() {
       button.disabled=false;
     }
   };
-  return [h('h3.sect-title',{},'Whisper Base'), h('div.group.glass',{},h('div.block',{},h('p.help',{},'Русская речь распознаётся нейросетью на телефоне. Ключи, учётные записи и сервер распознавания не нужны.'),indicator,button))];
+  return [h('h3.sect-title',{},'Vosk Russian Small'), h('div.group.glass',{},h('div.block',{},h('p.help',{},'Русская речь распознаётся нейросетью на телефоне. Ключи, учётные записи и сервер распознавания не нужны.'),indicator,button))];
 }
 // ---------- «Оформление» ----------
 function lookPage() {

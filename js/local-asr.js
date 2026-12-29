@@ -75,66 +75,93 @@ export async function decodeRecordedAudio(blob,{
   throw new Error('Не удалось декодировать запись на устройстве. '+(lastError?.message||'Попробуйте повторить.'));
 }
 
-const notify=(callback,value)=>{try{callback?.(value);}catch{/* progress UI cannot interrupt recognition */}};
-export function createLocalAsr({
-  workerFactory=()=>new Worker(new URL('./local-asr-worker.js',import.meta.url),{type:'module'}),
-  decode=decodeRecordedAudio,
-  timeoutMs=15*60*1000,
-}={}){
-  let worker=null,nextId=0;
-  const pending=new Map();
-  function failAll(message){
-    const old=worker;worker=null;
-    for(const job of pending.values()){clearTimeout(job.timer);job.reject(new Error(message));}
-    pending.clear();
-    try{old?.terminate();}catch{/* already terminated */}
+
+// Vosk-browser's actual decoder runs in its own embedded Web Worker. No
+// network recognition or nested worker is required. Assets are same-origin.
+const notify=(callback,value)=>{try{callback?.(value);}catch{/* progress cannot interrupt recognition */}};
+export async function loadVoskModel(){
+  await import('../asr/vosk/vosk.js');
+  const url=new URL('../asr/vosk/ru-small-0.22.tar.gz',import.meta.url);
+  if(url.origin!==globalThis.location.origin)throw new Error('Model must be same-origin');
+  const model=new globalThis.Vosk.Model(url.href,-2);
+  return new Promise((resolve,reject)=>{
+    let settled=false;
+    const finish=(error)=>{
+      if(settled)return;settled=true;
+      clearTimeout(timer);
+      if(error){try{model.terminate()}catch{};reject(error)}
+      else resolve(model);
+    };
+    const timer=setTimeout(()=>finish(new Error('Не удалось загрузить локальную модель.')),180000);
+    model.on('load',m=>finish(m.result?null:new Error('Ошибка загрузки локальной модели.')));
+    model.on('error',m=>finish(new Error(m.error||'Ошибка локальной модели.')));
+  });
+}
+export function createLocalAsr({modelLoader=loadVoskModel,decode=decodeRecordedAudio,timeoutMs=180000}={}){
+  let model=null,loading=null,queue=Promise.resolve();
+  function getModel(){
+    if(model)return Promise.resolve(model);
+    if(!loading)loading=modelLoader().then(m=>{model=m;return m}).catch(e=>{loading=null;throw e});
+    return loading;
   }
-  function receive(event,source){
-    if(worker!==source)return;
-    const message=event.data||{},job=pending.get(message.id);
-    if(!job)return;
-    if(message.type==='progress'){notify(job.onProgress,message.progress||message);return;}
-    if(!['result','ready','error'].includes(message.type))return;
-    clearTimeout(job.timer);pending.delete(message.id);
-    if(message.type==='error'){job.reject(new Error(message.message||'Не удалось распознать речь локально.'));return;}
-    if(message.type==='ready'){job.resolve();return;}
-    const text=String(message.text??'').trim();
-    if(!text)job.reject(new Error('Речь не распознана. Аудиозапись можно обработать повторно.'));
-    else job.resolve(text);
+  function reset(){
+    try{model?.terminate()}catch{}
+    model=null;loading=null;
   }
-  function getWorker(){
-    if(worker)return worker;
-    worker=workerFactory();
-    const source=worker;
-    worker.onmessage=event=>receive(event,source);
-    worker.onerror=event=>{if(worker===source)failAll(event.message||'Не удалось запустить локальное распознавание.');};
-    worker.onmessageerror=()=>{if(worker===source)failAll('Ошибка обмена с локальным распознаванием.');};
-    return worker;
-  }
-  function request(type,audio,onProgress){
+  function recognize(m,audio){
     return new Promise((resolve,reject)=>{
-      let destination;
-      try{destination=getWorker();}catch(error){reject(error);return;}
-      const id=++nextId;
-      const timer=setTimeout(()=>failAll('Локальное распознавание не завершилось вовремя. Аудио сохранено для повтора.'),timeoutMs);
-      pending.set(id,{resolve,reject,onProgress,timer});
-      try{
-        if(audio)destination.postMessage({type,id,audio},[audio.buffer]);
-        else destination.postMessage({type,id});
-      }catch(error){
-        clearTimeout(timer);pending.delete(id);reject(error);
-      }
+      const r=new m.KaldiRecognizer(LOCAL_SAMPLE_RATE);
+      const segments=[];
+      let offset=0, final=false, done=false;
+      const finish=(error)=>{
+        if(done)return;done=true;clearTimeout(timer);
+        try{r.remove()}catch{}
+        if(error)reject(error);
+        else{
+          const text=segments.join(' ').trim();
+          if(text)resolve(text);
+          else reject(new Error('Речь не распознана. Можно повторить обработку записи.'));
+        }
+      };
+      const timer=setTimeout(()=>finish(new Error('Распознавание не завершилось вовремя.')),timeoutMs);
+      const next=()=>{
+        if(done)return;
+        if(offset<audio.length){
+          // Await the result/partial acknowledgement from each chunk. A long
+          // utterance with pauses never loses its intermediate final segments.
+          const end=Math.min(offset+LOCAL_SAMPLE_RATE,audio.length);
+          r.acceptWaveformFloat(audio.subarray(offset,end),LOCAL_SAMPLE_RATE);
+          offset=end;
+        }else if(!final){final=true;r.retrieveFinalResult();}
+      };
+      r.on('error',m=>finish(new Error(m.error||'Ошибка распознавания.')));
+      r.on('partialresult',()=>{if(!final)next()});
+      r.on('result',m=>{
+        if(m.result?.text?.trim())segments.push(m.result.text.trim());
+        if(final)finish();else next();
+      });
+      try{next()}catch(e){finish(e)}
     });
   }
   return{
+    prefetch({onProgress}={}){
+      notify(onProgress,{status:'loading'});return getModel().then(()=>undefined);
+    },
     async transcribe(blob,{onProgress}={}){
       notify(onProgress,{status:'decode'});
       const audio=await decode(blob);
       if(!(audio instanceof Float32Array)||!audio.length)throw new Error('Нет звуковых данных после декодирования.');
-      notify(onProgress,{status:'model'});
-      return request('transcribe',audio,onProgress);
+      let peak=0,sum=0;
+      for(const sample of audio){peak=Math.max(peak,Math.abs(sample));sum+=sample*sample}
+      if(peak<.003||Math.sqrt(sum/audio.length)<.0003)throw new Error('В записи слишком мало звука. Проверьте микрофон.');
+      if(!model)notify(onProgress,{status:'model'});
+      const run=async()=>{
+        const m=await getModel();
+        notify(onProgress,{status:'transcribing'});
+        try{return await recognize(m,audio)}catch(e){reset();throw e}
+      };
+      const job=queue.then(run);queue=job.catch(()=>{});return job;
     },
-    prefetch({onProgress}={}){return request('prefetch',null,onProgress);},
   };
 }
 const local=createLocalAsr();
