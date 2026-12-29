@@ -79,3 +79,13 @@ test('единый экран без старых обоев: безопасна
   assert.match(css, /html,body[^}]*overscroll-behavior:none/);
   assert.match(css, /month-agenda-panel \.card:last-child[^}]*border:1px solid/);
 });
+
+test('один тип записей, один обработчик голосового и текстового ввода', () => {
+  const html = read('index.html');
+  const app = read('js/app.js');
+  assert.match(html, /id="navTasks"[\s\S]*?<span>Записи<\/span>/);
+  assert.doesNotMatch(html, /<span>Задачи<\/span>|Задача или заметка/);
+  assert.match(app, /prepareUnifiedRecords/);
+  assert.match(app, /applyUnifiedRecords/);
+  assert.doesNotMatch(app, /handleText\(/);
+});

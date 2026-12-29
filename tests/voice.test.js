@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NativeSpeechRecorder, transcribe } from '../js/voice.js';
-import { prepareVoiceDrafts } from '../js/core/assistant.js';
-import { emptyState, addTask, migrate, rollover, todayOpen, exportBackup, importBackup, applyVoiceDrafts } from '../js/core/store.js';
+import { prepareVoiceDrafts, prepareUnifiedRecords } from '../js/core/assistant.js';
+import { emptyState, addTask, migrate, rollover, todayOpen, exportBackup, importBackup, applyVoiceDrafts, applyUnifiedRecords, setDone } from '../js/core/store.js';
 import { wantsEvent, DEFAULT_GCAL } from '../js/core/gcal.js';
 import { DEFAULT_SETTINGS } from '../js/core/store.js';
 
@@ -177,4 +177,58 @@ test('браузер: неокончательное распознавание 
   const data=await r.stop();
   assert.equal(data.text,'Купи молоко. Отметь купить хлеб');
   assert.equal(data.partial,true);
+});
+
+
+const unified=async text=>prepareUnifiedRecords({text,today:'2026-12-29',selectedDate:'2027-01-05'});
+test('единая запись: реальные варианты речи iPhone, дата и время в своих полях',async()=>{
+  for(const [text,due,time,title] of [
+    ['на завтра запиши на 12:00 идти на работу','2026-12-30','12:00','Идти на работу'],
+    ['завтра в двенадцать идти на работу','2026-12-30','12:00','Идти на работу'],
+    ['на завтра на 12 00 запиши идти на работу','2026-12-30','12:00','Идти на работу'],
+    ['первого января в 10 утра','2027-01-01','10:00','Запись'],
+    ['01.01.2027 в 12:30','2027-01-01','12:30','Запись'],
+    ['на 1-го января в двенадцать тридцать позвонить маме','2027-01-01','12:30','Позвонить маме'],
+    ['Запиши завтра в 7 30 вечера купить молоко','2026-12-30','19:30','Купить молоко'],
+    ['напомни на завтра в 12 часов 15 минут отправить смету','2026-12-30','12:15','Отправить смету'],
+    ['запиши на завтра на двенадцать ноль ноль идти на работу','2026-12-30','12:00','Идти на работу'],
+    ['на 15 число в 9 позвонить маме','2027-01-15','09:00','Позвонить маме'],
+    ['запиши в 10 утра сверить размеры','2027-01-05','10:00','Сверить размеры'],
+    ['запиши положить 3 м² плитки на Варексе 20','2027-01-05',null,'Положить 3 м² плитки на Варексе 20'],
+    ['запиши 01 01 2027 в 12 часов 10 минут','2027-01-01','12:10','Запись'],
+  ]){
+    const proposals=await unified(text); assert.equal(proposals.length,1,text);
+    const state=emptyState();
+    const result=applyUnifiedRecords(state,proposals,'2027-01-05',new Date(2026,11,29,12));
+    const record=result.added[0];
+    assert.deepEqual([record.entryType,record.due,record.time,record.title],['record',due,time,title],text);
+  }
+});
+test('единая запись без классификации, поля сохраняются даже при неполной диктовке и после перезапуска',async()=>{
+  const state=emptyState();
+  const a=applyUnifiedRecords(state,await unified('на завтра запиши на 12:00 идти на работу'),'2027-01-05',new Date(2026,11,29,12),{partial:true}).added[0];
+  const b=applyUnifiedRecords(state,await unified('заметка: сверить размеры'),'2027-01-05',new Date(2026,11,29,12),{source:'text'}).added[0];
+  assert.deepEqual([a.entryType,a.time,a.due,a.title,b.entryType,b.time,b.due,b.title],['record','12:00','2026-12-30','Идти на работу','record',null,'2027-01-05','Сверить размеры']);
+  assert.equal(rollover(state,'2027-01-07'),0);
+  const restored=importBackup(exportBackup(state)).state;
+  assert.deepEqual(restored.tasks.map(t=>[t.entryType,t.due,t.time,t.title]),state.tasks.map(t=>[t.entryType,t.due,t.time,t.title]));
+});
+test('явно завершаем старую заметку без потери даты, времени и длинного текста',()=>{
+  const state=emptyState();
+  const title='Длинный текст. '.repeat(40);
+  const note=addTask(state,{kind:'note',title,due:'2026-12-28',time:'12:30',folder:'work',calendar:false});
+  setDone(state,note.id,true,new Date(2026,11,29,12));
+  assert.deepEqual([note.kind,note.entryType,note.due,note.time,note.folder,note.calendar,note.title,note.done],['task','record','2026-12-28','12:30','work',false,title.trim(),true]);
+  assert.equal(migrate(state).tasks[0].done,true);
+});
+test('одна фраза остаётся одной записью, раздельные явные команды сохраняются независимо',async()=>{
+  assert.equal((await unified('запиши купить хлеб и позвонить маме')).length,1);
+  const entries=await unified('завтра в 10 купить хлеб. Напомни послезавтра в 8 позвонить маме');
+  assert.deepEqual(entries.map(x=>[x.due,x.time]),[['2026-12-30','10:00'],['2026-12-31','08:00']]);
+});
+
+test('явное «напомни» сохраняет маршрут календаря без отдельного типа',async()=>{
+  const [a]=await unified('на завтра напомни в 12 идти на работу');
+  const [b]=await unified('напомни завтра в 12 идти на работу без календаря');
+  assert.deepEqual([a.kind,a.calendar,b.kind,b.calendar],['record',true,'record',false]);
 });

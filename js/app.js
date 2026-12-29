@@ -1,8 +1,8 @@
-// ODIS — главная с папками, план и быстрый ввод задач и заметок.
+// ODIS — единый календарь и голосовой ввод записей.
 import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
-import { interpret, prepareVoiceDrafts } from './core/assistant.js';
-import { brainReady, REASON_TEXT } from './core/brain.js';
+import { prepareUnifiedRecords } from './core/assistant.js';
+import { brainReady } from './core/brain.js';
 import { Recorder, NativeSpeechRecorder, nativeSpeechSupported, transcribe, voiceSupported, micErrorText } from './voice.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
@@ -78,9 +78,9 @@ let midnightTimer = null;
 function checkDay() {
   const t = app.today();
   let moved;
-  if (app.state.lastDay !== t || app.state.tasks.some((task) => task.kind !== 'note' && !['event', 'reminder'].includes(task.entryType) && !task.done && task.due < t)) {
+  if (app.state.lastDay !== t || app.state.tasks.some((task) => task.kind !== 'note' && !['event', 'reminder', 'record'].includes(task.entryType) && !task.done && task.due < t)) {
     const saved = commitTasks((next) => { moved = S.rollover(next, t); });
-    if (saved && moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'задача', 'задачи', 'задач')}`);
+    if (saved && moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'запись', 'записи', 'записей')}`);
   }
   render();
   clearTimeout(midnightTimer);
@@ -125,10 +125,10 @@ function renderHome(t) {
 function renderFolder(folder, t) {
   const box = $('view-folder');
   const items = app.state.tasks.filter((item) => item.folder === folder).slice().reverse();
-  const groups = [['Задачи', items.filter((x) => x.kind !== 'note' && !x.done)], ['Заметки', items.filter((x) => x.kind === 'note')], ['Выполнено', items.filter((x) => x.done)]];
+  const groups = [['Записи', items.filter(x => !x.done)], ['Выполнено', items.filter(x => x.done)]];
   box.replaceChildren(...(items.length ? groups.flatMap(([label, entries]) => entries.length ? [
     h('h2.group-title', {}, label), h('ul.list', { role: 'list' }, entries.map((x) => card(x, t, { folder: true }))),
-  ] : []) : [emptyState(['Пока пусто', 'Добавьте задачу или продиктуйте: «Заметка в папку Работа: …».'])]));
+  ] : []) : [emptyState(['Пока пусто', 'Добавьте запись или продиктуйте: «На завтра в 12:00 идти на работу».'])]));
 }
 
 function renderToday(open, doneToday, t) {
@@ -147,7 +147,7 @@ function renderToday(open, doneToday, t) {
   }
   if (!open.length) {
     parts.push(emptyState(doneToday.length
-      ? ['Всё сделано', 'На сегодня задач не осталось. Отличная работа.']
+      ? ['Всё сделано', 'На сегодня записей не осталось. Отличная работа.']
       : ['Пока пусто', 'Нажмите микрофон и скажите, например: «Завтра в 9 утра купить клей на объект Ленина 5».']));
   } else {
     parts.push(h('ul.list', { role: 'list' }, open.map((x) => card(x, t))));
@@ -163,7 +163,7 @@ function renderToday(open, doneToday, t) {
 function renderSoon(groups, t) {
   const box = $('view-soon');
   if (!groups.length) {
-    box.replaceChildren(emptyState(['Будущих задач нет', 'Скажите «послезавтра», «в пятницу» или «25 ноября» — задача появится здесь.']));
+    box.replaceChildren(emptyState(['Будущих записей нет', 'Скажите «послезавтра», «в пятницу» или «25 ноября» — запись появится здесь.']));
     return;
   }
   box.replaceChildren(...groups.flatMap((g) => [
@@ -177,7 +177,7 @@ function renderDone(doneToday, t) {
   const hist = S.history(app.state, t, 30);
   const groups = (doneToday.length ? [{ date: t, tasks: doneToday }] : []).concat(hist);
   if (!groups.length) {
-    box.replaceChildren(emptyState(['История пуста', 'Здесь будут выполненные задачи за последние 30 дней.']));
+    box.replaceChildren(emptyState(['История пуста', 'Здесь будут выполненные записи за последние 30 дней.']));
     return;
   }
   box.replaceChildren(...groups.flatMap((g) => [
@@ -211,7 +211,7 @@ function renderMonth(today) {
       type: 'button', dataset: { date, outside: String(outside) }, tabindex: date === selectedDate ? 0 : -1,
       'aria-pressed': String(date === selectedDate), 'aria-current': date === today ? 'date' : null,
       'aria-label': `${dayFormat.format(fromISO(date))}, ${count} ${plural(count, 'запись', 'записи', 'записей')}`,
-    }, h('span.month-number', {}, Number(date.slice(-2))), h('span.month-count', { 'aria-hidden': 'true', dataset: { count, completed: String(!pending && !!completedCount), hasNote: String(days.get(date)?.some(x => x.kind === 'note') || false), hasEvent: String(days.get(date)?.some(x => x.entryType === 'event' || x.entryType === 'reminder') || false) } }, count || ''));
+    }, h('span.month-number', {}, Number(date.slice(-2))), h('span.month-count', { 'aria-hidden': 'true', dataset: { count, completed: String(!pending && !!completedCount) } }, count || ''));
   }));
   const title = capitalize(dayFormat.format(fromISO(selectedDate)));
   const isToday = selectedDate === today;
@@ -219,14 +219,9 @@ function renderMonth(today) {
   $('monthDayTitle').textContent = isToday ? 'План на сегодня' : 'План на день';
   const items = days.get(selectedDate) || [];
   const completed = app.state.tasks.filter(x => x.done && x.due === selectedDate);
-  const taskCount = items.filter(x => x.kind !== 'note' && !x.entryType).length;
-  const eventCount = items.filter(x => x.entryType === 'event').length;
-  const reminderCount = items.filter(x => x.entryType === 'reminder').length;
-  const noteCount = items.filter(x => x.kind === 'note').length;
-  const parts = [];
-  if (taskCount) parts.push(h('b', {}, taskCount + ' ' + plural(taskCount, 'задача', 'задачи', 'задач')));
-  for (const [n, labels] of [[eventCount,['встреча','встречи','встреч']],[reminderCount,['напоминание','напоминания','напоминаний']],[noteCount,['заметка','заметки','заметок']]]) { if (n) { if (parts.length) parts.push(' · '); parts.push(h('b', {}, n + ' ' + plural(n,...labels))); } }
-  $('daySummary').replaceChildren(h('b', {}, isToday ? 'Привет!' : 'Ваш план'), h('br'), ...(parts.length ? [isToday ? 'Сегодня ' : 'На день ', ...parts, '.'] : ['Свободный день.']));
+  const count = items.length;
+  $('daySummary').replaceChildren(h('b', {}, isToday ? 'Привет!' : 'Ваш план'), h('br'),
+    ...(count ? [isToday ? 'Сегодня ' : 'На день ', h('b', {}, count + ' ' + plural(count, 'запись', 'записи', 'записей')), '.'] : ['Свободный день.']));
   $('navToday').setAttribute('aria-current', isToday ? 'page' : 'false');
   $('navCalendar').setAttribute('aria-current', !isToday ? 'page' : 'false');
   const agendaParts = [];
@@ -279,9 +274,7 @@ function chip(icon, text, cls = '') {
 
 function card(task, t, { folder = false, agenda = false } = {}) {
   const meta = [];
-  const note = task.kind === 'note';
   if (task.time && !agenda) meta.push(chip('clock', task.time));
-  if (agenda) meta.push(chip(null, task.kind === 'note' ? 'Заметка' : task.entryType === 'event' ? 'Встреча' : task.entryType === 'reminder' ? 'Напоминание' : 'Задача'));
   if (task.due && folder) meta.push(chip('cal', formatRelative(task.due, t)));
   if (!folder && validFolder(task.folder)) meta.push(chip(null, FOLDERS[task.folder]));
   if (task.object) meta.push(chip('pin', task.object));
@@ -293,7 +286,7 @@ function card(task, t, { folder = false, agenda = false } = {}) {
 
   const li = h('li.card.glass', { dataset: { id: task.id } });
   if (task.done) li.classList.add('done');
-  const check = note ? h('span.note-mark', {}, svg('pen')) : h('button.check', {
+  const check = h('button.check', {
     type: 'button',
     'aria-label': task.done ? `Вернуть в работу: ${task.title}` : `Выполнено: ${task.title}`,
     'aria-pressed': String(task.done),
@@ -327,16 +320,15 @@ function openSheet(id) {
   const task = app.state.tasks.find((x) => x.id === id);
   if (!task) return;
   sheetId = id;
-  const isNote = task.kind === 'note';
-  $('sheetTitle').textContent = isNote ? 'Заметка' : task.entryType === 'event' ? 'Встреча' : task.entryType === 'reminder' ? 'Напоминание' : 'Задача';
-  $('fTitle').maxLength = isNote ? 2000 : 200;
+  $('sheetTitle').textContent = 'Запись';
+  $('fTitle').maxLength = 2000;
   $('fTitle').value = task.title;
-  $('fDue').required = !isNote;
+  $('fDue').required = true;
   $('fDue').value = task.due || '';
   $('fTime').value = task.time || '';
   $('fObject').value = task.object || '';
-  $('fVolume').closest('label').hidden = isNote;
-  $('taskDetails').classList.toggle('field-row', !isNote);
+  $('fVolume').closest('label').hidden = false;
+  $('taskDetails').classList.add('field-row');
   $('fVolume').value = task.volume || '';
   $('fCalendar').value = task.calendar === null ? '' : String(task.calendar);
   updateNoteSchedule();
@@ -468,7 +460,7 @@ $('dockForm').addEventListener('submit', async (e) => {
   if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
   input.readOnly = true;
   try {
-    if (await (voiceFromKeyboard ? saveVoice(text) : handleText(text, 'text'))) {
+    if (await saveVoice(text, { source: voiceFromKeyboard ? 'voice' : 'text' })) {
       input.value = '';
       input.dispatchEvent(new Event('input'));
       showCapture(false);
@@ -480,67 +472,31 @@ $('dockForm').addEventListener('submit', async (e) => {
   } finally { input.readOnly = false; }
 });
 
-async function handleText(text, source) {
-  busy = true;
-  hideSnack();
-  const willAsk = brainReady(app.state.settings, app.secrets).ok;
-  if (willAsk) status('Разбираю…', { ms: 0 });
-  try {
-    const r = await interpret({ text, today: app.today(), settings: app.state.settings, secrets: app.secrets });
-    const snap = snapshot();
-    let res;
-    if (!commitTasks((next) => { res = S.applyCommands(next, r.commands.map((c) => ({ ...c, source }))); })) return false;
-    const single = res.added.length === 1 ? res.added[0] : null;
-    const t = app.today();
-    if (single?.due) { selectedDate = single.due; go('month'); }
-    else if (res.added.length) go('month');
-    else render();
-    const parts = [];
-    if (single) {
-      parts.push(`Сохранено: ${single.title.slice(0, 100)}`, [formatRelative(single.due, t), single.time].filter(Boolean).join(', '));
-      if (single.kind === 'note' && single.calendar !== false && !app.state.settings.gcal.enabled) parts.push('Google Календарь отключён');
-    } else if (res.added.length > 1) parts.push(`Сохранено: ${res.added.length}`);
-    if (res.done.length) parts.push(res.done.length === 1 ? `Выполнено: ${res.done[0].title}` : `Выполнено: ${res.done.length}`);
-    if (res.notFound.length) parts.push(`Не нашёл: ${res.notFound.join(', ')}`);
-    if (res.ambiguous.length) parts.push(`Уточните, какую: ${res.ambiguous.join(', ')}`);
-    const changed = res.added.length || res.done.length;
-    snackbar(parts.join(' · ') || 'Ничего не понял', changed ? () => restore(snap) : null, 6000);
-    if (r.brainError && r.brainError.reason !== 'off') {
-      status(`ИИ: ${r.brainError.message || REASON_TEXT[r.brainError.reason] || 'ошибка'}. Сохранил черновиком`, { error: true, ms: 7000 });
-    } else {
-      status('');
-    }
-    return true;
-  } catch (err) {
-    status(`Ошибка: ${err?.message || err}`, { error: true, ms: 6000 });
-    return false;
-  } finally {
-    busy = false;
-  }
-}
-
 // После диктовки все предложения записываются одной транзакцией.
 // Сомнения остаются черновиками, а отмена возвращает весь голосовой ввод.
-async function saveVoice(text, { partial = false } = {}) {
+async function saveVoice(text, { partial = false, source = 'voice' } = {}) {
   busy = true;
   hideSnack();
   status('Разбираю диктовку…', { ms: 0 });
   try {
     const date = captureDate || (app.view === 'month' ? selectedDate : app.today());
-    const proposals = await prepareVoiceDrafts({ text, today: app.today(), selectedDate: date, settings: app.state.settings, secrets: app.secrets });
+    const proposals = await prepareUnifiedRecords({ text, today: app.today(), selectedDate: date });
     if (!proposals.length) { status('Не удалось разобрать запись. Проверьте текст.', { error: true }); return false; }
     const snap = snapshot();
     let result;
-    if (!commitTasks(next => { result = S.applyVoiceDrafts(next, proposals, date, new Date(), { partial }); })) return false;
+    if (!commitTasks(next => { result = S.applyUnifiedRecords(next, proposals, date, new Date(), { partial, source }); })) return false;
     if (result.added.length) {
       // Показываем первую созданную запись, чтобы результат был сразу виден.
       selectedDate = result.added[0].due;
       go('month');
     } else render();
     const parts = [];
-    if (result.added.length === 1 && !result.drafts.length) parts.push('Сохранено: ' + result.added[0].title.slice(0, 100));
+    if (result.added.length === 1 && !result.drafts.length) {
+      const record = result.added[0];
+      parts.push('Сохранено: ' + record.title.slice(0, 100), [formatRelative(record.due, app.today()), record.time].filter(Boolean).join(', '));
+    }
     else if (result.added.length > result.drafts.length) parts.push('Сохранено: ' + (result.added.length - result.drafts.length));
-    if (result.drafts.length) parts.push('Черновики: ' + result.drafts.length + ' (можно поправить)');
+    if (result.drafts.length) parts.push('Сохранено: ' + result.drafts.length + ' (можно уточнить)');
     if (result.done.length) parts.push(result.done.length === 1 ? 'Выполнено: ' + result.done[0].title : 'Выполнено: ' + result.done.length);
     const changed = result.added.length || result.done.length;
     status('');
@@ -744,7 +700,7 @@ async function boot() {
   initCalSync(app);
   checkDay();
   runSync().catch(() => { /* ошибки покажет статус */ });
-  if (storage.volatile) status('Хранилище недоступно (приватный режим?) — задачи не сохранятся', { error: true, ms: 8000 });
+  if (storage.volatile) status('Хранилище недоступно (приватный режим?) — записи не сохранятся', { error: true, ms: 8000 });
   try {
     if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
   } catch { /* не поддерживается */ }

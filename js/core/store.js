@@ -171,7 +171,7 @@ export function saveSecrets(storage, secrets) {
 export function rollover(state, today) {
   let moved = 0;
   for (const t of state.tasks) {
-    if (t.kind !== 'note' && !['event', 'reminder'].includes(t.entryType) && !t.done && t.due < today) {
+    if (t.kind !== 'note' && !['event', 'reminder', 'record'].includes(t.entryType) && !t.done && t.due < today) {
       t.carried += diffDays(today, t.due);
       t.due = today;
       moved += 1;
@@ -187,9 +187,9 @@ export function addTask(state, fields, now = new Date()) {
   const calendar = note && !dated && fields.calendar !== true ? false : calendarChoice(fields.calendar);
   const task = {
     id: newId(),
-    title: String(fields.title).trim().slice(0, note ? 2000 : 200),
+    title: String(fields.title).trim().slice(0, note || fields.entryType === 'record' ? 2000 : 200),
     kind: note ? 'note' : 'task',
-    ...(!note && ['event', 'reminder'].includes(fields.entryType) ? { entryType: fields.entryType } : {}),
+    ...(!note && ['event', 'reminder', 'record'].includes(fields.entryType) ? { entryType: fields.entryType } : {}),
     folder: taskFolder(fields.folder, fields.title, fields.object),
     due: dated ? fields.due : toISO(now),
     time: note && fields.preserveEmptyTime !== true ? noteTime(fields.time, calendar) : isValidTime(fields.time) ? fields.time : null,
@@ -214,7 +214,10 @@ export function addTask(state, fields, now = new Date()) {
 
 export function setDone(state, id, done, now = new Date()) {
   const t = state.tasks.find((x) => x.id === id);
-  if (!t || t.kind === 'note') return null;
+  if (!t) return null;
+  // Старые заметки не меняем массово. Явное действие пользователя
+  // превращает заметку в запись, сохраняя дату, текст и другие поля.
+  if(t.kind === 'note') { t.kind='task'; t.entryType='record'; }
   t.done = done;
   t.doneAt = done ? now.toISOString() : null;
   t.doneDay = done ? toISO(now) : null;
@@ -225,7 +228,7 @@ export function updateTask(state, id, patch) {
   const t = state.tasks.find((x) => x.id === id);
   if (!t) return null;
   const note = t.kind === 'note';
-  if (typeof patch.title === 'string' && patch.title.trim()) t.title = patch.title.trim().slice(0, note ? 2000 : 200);
+  if (typeof patch.title === 'string' && patch.title.trim()) t.title = patch.title.trim().slice(0, note || t.entryType === 'record' ? 2000 : 200);
   if (isISO(patch.due)) t.due = patch.due;
   if ('calendar' in patch) t.calendar = calendarChoice(patch.calendar);
   if ('time' in patch) t.time = isValidTime(patch.time) ? patch.time : null;
@@ -265,7 +268,7 @@ export function plannedByDate(state) {
 }
 
 export function todayOpen(state, today) {
-  return state.tasks.filter((t) => !t.done && t.due && (t.kind === 'note' || ['event', 'reminder'].includes(t.entryType) ? t.due === today : t.due <= today)).sort(byTime);
+  return state.tasks.filter((t) => !t.done && t.due && (t.kind === 'note' || ['event', 'reminder', 'record'].includes(t.entryType) ? t.due === today : t.due <= today)).sort(byTime);
 }
 
 export function todayDone(state, today) {
@@ -353,6 +356,33 @@ export function applyVoiceDrafts(state, drafts, selectedDate, now = new Date(), 
     }, now);
     result.added.push(task);
     if (uncertain) result.drafts.push(task);
+  }
+  return result;
+}
+
+// Новые записи всегда имеют один тип и первоначальную дату. Старые
+// данные остаются в прежнем формате, пока пользователь их не изменит.
+export function applyUnifiedRecords(state, proposals, selectedDate, now=new Date(), {partial=false,source='voice'}={}) {
+  const result={added:[],done:[],drafts:[]};
+  const fallback=isISO(selectedDate)?selectedDate:toISO(now);
+  const existing=new Set(state.tasks.map(t=>t.id));
+  for(const d of proposals){
+    if(d.type==='done'){
+      const query=completionKey(d.query);
+      const candidates=state.tasks.filter(t=>existing.has(t.id)&&!t.done&&!t.draft&&query&&completionKey(t.title)===query);
+      if(!partial&&d.trustedCompletion&&!d.needsReview&&candidates.length===1){
+        result.done.push(setDone(state,candidates[0].id,true,now));continue;
+      }
+      const task=addTask(state,{entryType:'record',title:String(d.segment||d.query||'Запись'),due:fallback,time:null,calendar:false,folder:null,draft:true,source},now);
+      result.added.push(task);result.drafts.push(task);continue;
+    }
+    if(d.type!=='add')continue;
+    const uncertain=Boolean(partial||d.needsReview);
+    const task=addTask(state,{entryType:'record',title:String(d.title||'Запись'),due:isISO(d.due)?d.due:fallback,
+      time:isValidTime(d.time)?d.time:null,folder:validFolder(d.folder)?d.folder:null,
+      calendar:uncertain?false:typeof d.calendar==='boolean'?d.calendar:null,source,draft:uncertain},now);
+    result.added.push(task);
+    if(uncertain)result.drafts.push(task);
   }
   return result;
 }

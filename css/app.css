@@ -596,8 +596,6 @@ html { background: var(--outside); }
 #app .month-count {position:absolute; bottom:1px; left:50%; transform:translateX(-50%);min-width:0;width:4px;height:4px;background:#83e4fa;border-radius:50%;font-size:0;padding:0}
 #app .month-count[data-count="0"]{visibility:hidden}
 #app .month-day[aria-pressed="true"] .month-count {background:#86dfff}
-#app .month-count[data-has-note="true"]{background:#aff0af}
-#app .month-count[data-has-event="true"]{background:#ffb5cf}
 #app .month-blank {height:clamp(31px,4.7dvh,43px)}
 .day-summary {flex:0 0 auto; margin:0; padding:clamp(9px,2dvh,20px) max(25px,var(--sar)) clamp(12px,2.6dvh,25px) max(25px,var(--sal)); color:#d1e1fc}
 .day-summary>p {margin:0 0 8px;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.35px;color:#c1dcf8}

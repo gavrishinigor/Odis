@@ -46,7 +46,8 @@ test('заметка без даты видна сегодня и сохраня
   assert.deepEqual(todayOpen(state, today), [note]);
   assert.deepEqual(upcoming(state, today), []);
   assert.equal(wantsEvent(note, DEFAULT_GCAL), false);
-  assert.equal(setDone(state, note.id, true, now), null);
+  assert.equal(setDone(state, note.id, true, now).entryType, 'record');
+  assert.equal(note.done, true);
   assert.deepEqual(importBackup(exportBackup(state)).state.tasks[0], note);
 });
 

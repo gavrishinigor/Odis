@@ -1,6 +1,6 @@
 // Оркестратор: фраза → правила → (если не поняли) ИИ → команды. Без ИИ/сети — «черновик» с сырым текстом.
 import { calendarRoutes, extractDate, extractTime, normalize, parse, splitDictation } from './rules.js';
-import { isISO } from './dates.js';
+import { addDays, fromISO, isISO, pad, toISO } from './dates.js';
 import { askBrain, brainReady } from './brain.js';
 import { actionPhrase, inferFolder, mentionedFolders, parseNote, splitActions, takeFolder } from './folders.js';
 
@@ -106,4 +106,127 @@ export async function prepareVoiceDrafts({ text, today, selectedDate, settings, 
     }
   }
   return drafts;
+}
+
+
+// Единая запись календаря: в первую очередь извлекаем явно продиктованные
+// дату и время. Не классифицируем текст как задачу/встречу/заметку и не
+// заставляем пользователя подтверждать или исправлять распознавание.
+const recordWords = {
+  ноль:0, один:1, одна:1, два:2, две:2, три:3, четыре:4, пять:5, шесть:6, семь:7,
+  восемь:8, девять:9, десять:10, одиннадцать:11, двенадцать:12, тринадцать:13,
+  четырнадцать:14, пятнадцать:15, шестнадцать:16, семнадцать:17, восемнадцать:18,
+  девятнадцать:19, двадцать:20, тридцать:30, сорок:40, пятьдесят:50, час:1,
+};
+const hourWords = Object.keys(recordWords).filter(w => recordWords[w] <= 23).sort((a,b)=>b.length-a.length).join('|');
+const minuteWords = '(?:ноль\\s+(?:ноль|один|два|три|четыре|пять|шесть|семь|восемь|девять)|(?:двадцать|тридцать|сорок|пятьдесят)(?:\\s+(?:один|два|три|четыре|пять|шесть|семь|восемь|девять))?|'+hourWords+'|\\d{1,2})';
+const recordHour = '(?:двадцать\\s+(?:один|два|три)|'+hourWords+'|\\d{1,2})';
+const boundary = '(?<![\\p{L}\\d])';
+const endWord = '(?![\\p{L}\\d])';
+const recNumber = value => /^\d+$/u.test(value) ? Number(value) : value.toLowerCase().split(/\s+/u).reduce((n,w)=>n+(recordWords[w] ?? 0),0);
+const removePart = (text, match) => (text.slice(0, match.index)+' '+text.slice(match.index+match[0].length)).replace(/\s+/g,' ').trim();
+function clockResult(s, match, hour, minute=0, part='') {
+  if (part && hour >= 1 && hour <= 12) {
+    if (part==='утра') hour=hour===12?0:hour;
+    else if (part==='вечера' || part==='дня') hour=hour<12?hour+12:hour;
+    else if (part==='ночи') hour=hour===12?0:hour>=10?hour+12:hour;
+  }
+  return hour>=0&&hour<=23&&minute>=0&&minute<=59
+    ? { time:pad(hour)+':'+pad(minute), rest:removePart(s,match) } : null;
+}
+
+function recordDate(s,today,selectedDate) {
+  let m;
+  // Числовую дату с дефисом в окончании («1-го января») Safari может
+  // записать буквально, а дату со слэшами или пробелами — по-разному.
+  const cleaned=s.replace(/(\d{1,2})[-–](?:го|е)(?=\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))/giu,'$1');
+  if ((m=cleaned.match(/(?<![\p{L}\d])(?:(?:на|к|в)\s+)?(\d{1,2})\s+(\d{1,2})\s+(20\d{2})(?!\d)/u))) {
+    const due=m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
+    if (isISO(due)) return {due,rest:removePart(cleaned,m)};
+  }
+  if ((m=cleaned.match(/(?<![\p{L}\d])(?:(?:на|к|в)\s+)?(позавчера|вчера)(?![\p{L}\d])/iu))) return {due:addDays(today,m[1].toLowerCase()==='позавчера'?-2:-1),rest:removePart(cleaned,m)};
+  const normal=extractDate(cleaned,today);
+  if(normal.due) return normal;
+  // «На 15 число»: используем месяц открытого календаря, не выдумываем год.
+  if ((m=cleaned.match(/(?<![\p{L}\d])(?:(?:на|к)\s+)?(\d{1,2})\s+числ(?:о|а)(?![\p{L}\d])/iu))) {
+    const date=fromISO(selectedDate);date.setDate(+m[1]);
+    if(date.getDate()===+m[1]&&date.getMonth()===fromISO(selectedDate).getMonth())return {due:toISO(date),rest:removePart(cleaned,m)};
+  }
+  // Short date 01.01 (when explicitly introduced as a date). A colon is
+  // always time; an earlier verbal/absolute date takes priority over this.
+  if ((m=cleaned.match(/(?<![\p{L}\d])(?:на|к)\s+(\d{1,2})[./](\d{1,2})(?![./\d])/iu))) {
+    const d=fromISO(today), day=+m[1], month=+m[2]-1;
+    let cand=new Date(d.getFullYear(),month,day);
+    if(cand.getDate()===day&&cand.getMonth()===month){
+      if(toISO(cand)<today)cand=new Date(d.getFullYear()+1,month,day);
+      if(cand.getMonth()===month&&cand.getDate()===day)return {due:toISO(cand),rest:removePart(cleaned,m)};
+    }
+  }
+  return {due:null,rest:s};
+}
+
+function recordTime(s) {
+  let m, info;
+  // 12:00 / 12.00 / 12:30; even without «в» or «на».
+  m=s.match(/(?<![\p{L}\d])(?:(?:в|на|к|до|около)\s+)?(\d{1,2})\s*[:.]\s*(\d{1,2})(?![\p{L}\d]|\s*[./]\d)(?:\s+(утра|дня|вечера|ночи)(?!\p{L}))?/iu);
+  if(m&&(info=clockResult(s,m,+m[1],+m[2],m[3]?.toLowerCase())))return info;
+  // Safari: «на 12 00», «в двенадцать тридцать», «в 12 часов 30 минут»,
+  // «на двенадцать ноль ноль», «в 7 30 вечера».
+  const spoken=new RegExp(boundary+'(?:в|на|к|до|около)\\s+('+recordHour+')\\s+(?:час(?:а|ов)?\\s+)?('+minuteWords+')'+endWord+'(?:\\s+минут(?:у|ы)?)?(?:\\s+(утра|дня|вечера|ночи)'+endWord+')?(?!\\s+(?:кг|килограмм\\p{L}*|метр\\p{L}*|квадрат\\p{L}*|м[²2]?|рубл\\p{L}*)'+endWord+')','iu');
+  m=s.match(spoken);
+  if(m&&(info=clockResult(s,m,recNumber(m[1]),recNumber(m[2]),m[3]?.toLowerCase())))return info;
+  // Exact noon/midnight and «в 12», «на двенадцать», «в семь вечера».
+  m=s.match(/(?<![\p{L}\d])(?:(?:в|на|к)\s+)?(полдень|полночь)(?!\p{L})/iu);
+  if(m)return clockResult(s,m,m[1].toLowerCase()==='полдень'?12:0);
+  const bare=new RegExp(boundary+'(?:в|на|к)\\s+('+recordHour+')'+endWord+'(?:\\s+час(?:а|ов)?'+endWord+')?(?:\\s+(утра|дня|вечера|ночи)'+endWord+')?(?![.:,]\\d|\\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|числ\\p{L}*|кг|килограмм\\p{L}*|метр\\p{L}*|квадрат\\p{L}*|м[²2]?|часов\\s+работы|человек\\p{L}*|этаж\\p{L}*|раз\\p{L}*|рубл\\p{L}*|рук\\p{L}*|дн\\p{L}*|недел\\p{L}*)'+endWord+')','iu');
+  m=s.match(bare);
+  if(m&&(info=clockResult(s,m,recNumber(m[1]),0,m[2]?.toLowerCase())))return info;
+  // Legacy extractor handles existing forms such as «в девять утра».
+  const old=extractTime(s);
+  return old.time?old:{time:null,rest:s}; // no guessed hours
+}
+
+const capturePrefix=/^\s*(?:(?:пожалуйста|мне)[, :]+)*(?:(?:запиши(?:те)?|записать|добавь(?:те)?|добавить|создай(?:те)?|создать|поставь(?:те)?|внеси|занеси|запланируй|сделай|напомни(?:ть)?|назначь)(?!\p{L})\s*(?:мне\s+)?|(?:задача|задачу|заметка|заметку|напоминание|новую\s+запись|запись|событие)(?=\s*[:—–-])\s*|(?:надо|нужно|необходимо)(?!\p{L})\s*)[, :—–-]*/iu;
+const calendarPattern=/(?<![\p{L}\d])(?:без\s+(?:(?:google|гугл)\s+)?календаря|не\s+в\s+(?:(?:google|гугл)\s+)?календарь|только\s+в\s+odis|в\s+(?:(?:google|гугл)\s+)?календарь)(?!\p{L})/giu;
+const knownFolderPattern=/(?<![\p{L}\d])в\s+папк[ау]\s+["«]?(?:дом|дома|домашние|работа|работу|рабочее|здоровье|здоровья|близкие|близких|семья)(?!\p{L})["»]?/giu;
+const cleanRecordTitle = text => {
+  let body=text.trim().replace(/^[\s,.:;—–-]+|[\s,.:;—–-]+$/gu,'');
+  for(let i=0;i<4;i++){
+    const next=body.replace(capturePrefix,'').trim();
+    if(next===body)break;body=next;
+  }
+  body=body.replace(/^(?:задачу|заметку|напоминание|событие|запись)(?=\s|[:—–-])/iu,'').replace(/^[\s,.:;—–-]+|[\s,.:;—–-]+$/gu,'');
+  return cap(body);
+};
+
+// Единственный формат записи для микрофона и клавиатуры. Разделяем только
+// явно начатые отдельные команды, а не каждую фразу, союз или знак «и».
+export async function prepareUnifiedRecords({text,today,selectedDate}) {
+  const original=normalize(text);
+  if(!original)return [];
+  const fallback=isISO(selectedDate)?selectedDate:today;
+  const pieces=original.split(/(?<=[.!?;])\s+(?=(?:пожалуйста[, ]+)?(?:запиши|добавь|внеси|напомни|создай|поставь|назначь|отметь|закрой)(?!\p{L}))/iu).filter(Boolean);
+  const records=[];
+  for(const segment of pieces){
+    // Завершение разрешается только по явной команде. «Запиши, что сделал»
+    // и обычное прошедшее время остаются содержанием новой записи.
+    if(/^(?:отметь|отметить|закрой|закрыть)(?!\p{L})/iu.test(segment)){
+      const completion=parse(segment,today);
+      if(completion.type==='done'){
+        records.push({...completion,segment,trustedCompletion:true,needsReview:/(?:^|\s)(?:или|либо)(?=\s|$)/iu.test(segment)});
+        continue;
+      }
+    }
+    const date=recordDate(segment,today,fallback);
+    const clock=recordTime(date.rest);  // дата обязательно извлечена первой
+    const folders=[...new Set(mentionedFolders(segment))];
+    const routes=[...new Set(calendarRoutes(segment))];
+    const rawTitle=clock.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' ').replace(/\s+/g,' ').trim();
+    const title=cleanRecordTitle(rawTitle)||'Запись';
+    const remind=/^(?:пожалуйста[, ]+)?(?:напомни(?:ть)?|(?:(?:запиши|добавь|создай|поставь)\s+)?напоминание)(?!\p{L})/iu.test(rawTitle.replace(/^[\s,.:;—–-]+/u,''));
+    records.push({type:'add',kind:'record',title,due:date.due||fallback,time:clock.time,folder:folders.length===1?folders[0]:null,calendar:routes.length===1?routes[0]:routes.length===0&&remind?true:null,segment,
+      // Explicit dates/time remain intact even when the recognition is uncertain.
+      needsReview:routes.length>1||folders.length>1});
+  }
+  return records;
 }

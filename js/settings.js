@@ -73,7 +73,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'Календарь'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'gcal'; draw(); } },
-        h('span.grow', {}, 'Google Календарь', h('span.sub', {}, 'Задачи — событиями с напоминанием на iPhone')),
+        h('span.grow', {}, 'Google Календарь', h('span.sub', {}, 'Записи — событиями с напоминанием на iPhone')),
         h('span.val', {}, ctx.state.settings.gcal.enabled ? 'Вкл' : 'Выкл'),
         h('span', { html: ICONS.chev }))),
 
@@ -88,7 +88,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'Резервная копия'),
     h('div.group.glass', {},
       h('div.block', {},
-        h('p.help', {}, `Задач на устройстве: ${ctx.state.tasks.length}. Копия — файл JSON с задачами и настройками. Ключ ИИ в копию не входит.`),
+        h('p.help', {}, `Записей на устройстве: ${ctx.state.tasks.length}. Копия — файл JSON с записями и настройками. Ключ ИИ в копию не входит.`),
         h('div.btn-row', {},
           h('button.btn.small', { type: 'button', onclick: exportCopy }, 'Сохранить копию'),
           h('button.btn.small', { type: 'button', onclick: importCopy }, 'Загрузить копию')))),
@@ -99,7 +99,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'О приложении'),
     h('div.group.glass', {},
       h('div.row', {}, h('span.grow', {}, 'Версия'), h('span.val', {}, APP_VERSION)),
-      h('div.block', {}, h('p.help', {}, 'Задачи хранятся только на этом телефоне. Наружу уходит лишь то, что вы разрешили: текст и голос — провайдеру ИИ, если «Мозг» включён.'))),
+      h('div.block', {}, h('p.help', {}, 'Записи хранятся только на этом телефоне. Наружу уходит лишь то, что вы разрешили: текст и голос — провайдеру ИИ, если «Мозг» включён.'))),
   ];
 }
 
@@ -146,7 +146,7 @@ function importCopy() {
     if (!r.ok) { await confirmBox({ title: 'Не получилось', text: r.message, cancel: null }); return; }
     const ok = await confirmBox({
       title: 'Заменить данные?',
-      text: `Сейчас задач: ${ctx.state.tasks.length}. В копии: ${r.state.tasks.length}.\nТекущие задачи и настройки будут заменены копией. Ключ ИИ останется прежним.`,
+      text: `Сейчас записей: ${ctx.state.tasks.length}. В копии: ${r.state.tasks.length}.\nТекущие записи и настройки будут заменены копией. Ключ ИИ останется прежним.`,
       ok: 'Заменить', danger: true,
     });
     if (!ok) return;
@@ -427,10 +427,10 @@ function gcalPage() {
   const allDaySw = h('input', { type: 'checkbox', role: 'switch', checked: g.syncAllDay });
   allDaySw.addEventListener('change', () => { g.syncAllDay = allDaySw.checked; save(); draw(); });
   out.push(h('div.group.glass', {},
-    h('div.block', {}, h('span.lbl', {}, 'Задачи со временем'), sel(REMIND_OPTIONS, g.remindMin, (v) => { g.remindMin = v; save(); }, 'Напоминание для задач со временем')),
-    h('label.row', {}, h('span.grow', {}, 'Задачи без времени', h('span.sub', {}, 'Событием на весь день')), h('span.switch', {}, allDaySw, h('span.track'), h('span.knob'))),
+    h('div.block', {}, h('span.lbl', {}, 'Записи со временем'), sel(REMIND_OPTIONS, g.remindMin, (v) => { g.remindMin = v; save(); }, 'Напоминание для записей со временем')),
+    h('label.row', {}, h('span.grow', {}, 'Записи без времени', h('span.sub', {}, 'Событием на весь день')), h('span.switch', {}, allDaySw, h('span.track'), h('span.knob'))),
     g.syncAllDay ? h('div.block', {}, h('span.lbl', {}, 'Напоминание для задач без времени'), sel(ALLDAY_OPTIONS, g.allDayRemind, (v) => { g.allDayRemind = v; save(); }, 'Напоминание для задач без времени')) : null,
-    h('div.block', {}, h('p.help', {}, 'Уведомления на iPhone присылает приложение «Google Календарь»: оно должно быть установлено, вход — в тот же аккаунт, уведомления включены. Выполненная задача остаётся в Календаре с «✓» и без напоминания.'))));
+    h('div.block', {}, h('p.help', {}, 'Уведомления на iPhone присылает приложение «Google Календарь»: оно должно быть установлено, вход — в тот же аккаунт, уведомления включены. Выполненная запись остаётся в Календаре с «✓» и без напоминания.'))));
 
   // Инструкция
   out.push(h('h3.sect-title', {}, 'Помощь'));
@@ -449,8 +449,8 @@ function connect() {
   // окно Google нужно открыть сразу по нажатию — поэтому согласие спрашиваем после входа
   signIn('').then(async () => {
     const ok = await confirmBox({
-      title: 'Отправлять задачи в Календарь?',
-      text: 'В ваш Google Календарь будут уходить задачи и заметки с датой. Событие может содержать текст заметки, название задачи, объём, адрес или объект, дату и время.\nОтключить можно здесь же.',
+      title: 'Отправлять записи в Календарь?',
+      text: 'В ваш Google Календарь будут уходить записи с датой. Событие может содержать текст записи, объём, адрес или объект, дату и время.\nОтключить можно здесь же.',
       ok: 'Включить', cancel: 'Не сейчас',
     });
     if (!ok) { await signOut(); draw(); return; }
