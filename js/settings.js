@@ -3,7 +3,7 @@ import * as S from './core/store.js';
 import { ACCENTS } from './core/store.js';
 import { h, ICONS, confirmBox, snackbar } from './ui.js';
 import { APP_VERSION } from './version.js';
-import { nativeVoiceAvailable, nativeVoice } from './native-voice.js';
+import { lastVoice } from './voice-inbox.js';
 import { localAsrSupported, prefetchLocalAsr } from './local-asr.js';
 import { applyLook } from './theme.js';
 import { looksLikeClientId, REMIND_OPTIONS, ALLDAY_OPTIONS } from './core/gcal.js';
@@ -69,16 +69,16 @@ function mainPage() {
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'gcal'; draw(); } },
         h('span.grow', {}, 'Google Календарь', h('span.sub', {}, 'Записи — событиями с напоминанием на iPhone')),
-        h('span.val', {}, nativeVoiceAvailable() ? 'Веб' : ctx.state.settings.gcal.enabled ? 'Вкл' : 'Выкл'),
+        h('span.val', {}, ctx.state.settings.gcal.enabled ? 'Вкл' : 'Выкл'),
         h('span', { html: ICONS.chev }))),
 
     h('h3.sect-title', {}, 'Помощник'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'dictation'; draw(); } },
-        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, nativeVoiceAvailable() ? 'Apple · русский язык · без API' : 'Vosk · русский язык · без API')),
+        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, 'GigaAM · русский язык · без API')),
         h('span.val', {}, 'На устройстве'),
         h('span', { html: ICONS.chev }))),
-    h('p.note', {}, nativeVoiceAvailable() ? 'Распознавание Apple на самом iPhone. Голос не отправляется сервисам.' : 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
+    h('p.note', {}, 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
 
     h('h3.sect-title', {}, 'Резервная копия'),
     h('div.group.glass', {},
@@ -99,7 +99,7 @@ function mainPage() {
 }
 
 function storageBlock() {
-  const standalone = nativeVoiceAvailable() || window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const line = h('p.help', {}, standalone ? 'ODIS открыт с экрана «Домой».' : 'ODIS открыт в браузере. Добавьте на экран «Домой» (Поделиться → На экран «Домой»): iOS может очищать данные сайтов, которых нет на экране «Домой».');
   const persisted = h('p.help', {}, 'Проверяю защиту данных…');
   (async () => {
@@ -114,10 +114,6 @@ function storageBlock() {
 async function exportCopy() {
   const text = S.exportBackup(ctx.state);
   const name = `odis-${ctx.today()}.json`;
-  if(nativeVoiceAvailable()) {
-    try { await nativeVoice('exportBackup',{text,name}); } catch(error){ snackbar('Не удалось сохранить копию: '+error.message); }
-    return;
-  }
   const file = new File([text], name, { type: 'application/json' });
   try {
     if (navigator.canShare?.({ files: [file] })) {
@@ -165,19 +161,23 @@ function importCopy() {
 }
 
 // ---------- Локальная диктовка ----------
+function lastVoicePanel(){
+  const capture=lastVoice();if(!capture?.blob?.size)return null;
+  const play=h('audio',{controls:true,preload:'none',style:'width:100%'});
+  const url=URL.createObjectURL(capture.blob);play.src=url;
+  const revoke=()=>{if(!play.isConnected){URL.revokeObjectURL(url);observer.disconnect();}};
+  const observer=new MutationObserver(revoke);observer.observe(document.body,{childList:true,subtree:true});
+  const exportButton=h('button.btn.small',{type:'button'},'Сохранить аудио');
+  exportButton.onclick=async()=>{
+    const ext=capture.blob.type.includes('wav')?'wav':capture.blob.type.includes('mp4')?'m4a':'webm';
+    const file=new File([capture.blob],'odis-last-voice.'+ext,{type:capture.blob.type});
+    try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file]});return;}}catch(e){if(e.name==='AbortError')return;}
+    const link=h('a',{href:url,download:file.name});document.body.append(link);link.click();link.remove();
+  };
+  return h('div.group.glass',{},h('div.block',{},h('p.help',{},'Последняя запись (только в текущем сеансе)'),play,capture.text?h('p.help',{},capture.text):null,exportButton));
+}
 function dictationPage() {
-  if(nativeVoiceAvailable()) {
-    const indicator=h('p.help',{role:'status'},'Нативная модель Apple. Исходная запись остаётся на устройстве, пока не сохранена в календаре.');
-    const button=h('button.btn.primary',{type:'button'},'Подготовить русскую диктовку');
-    button.onclick=async()=>{
-      button.disabled=true; indicator.textContent='Проверяю языковой пакет Apple…';
-      try { await nativeVoice('prepare'); indicator.textContent='Русская локальная диктовка готова.'; }
-      catch(error){indicator.textContent=error.message;}
-      finally{button.disabled=false;}
-    };
-    return [h('h3.sect-title',{},'Apple Speech'),h('div.group.glass',{},h('div.block',{},indicator,button))];
-  }
-  const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 52 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
+  const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 257 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
   const button=h('button.btn.primary',{type:'button'},'Подготовить модель');
   button.disabled=!localAsrSupported();
   button.onclick=async()=>{
@@ -185,11 +185,12 @@ function dictationPage() {
     document.getElementById('dock').dataset.asrPreparing='true'; // don't reload during installation
     indicator.textContent='Загружаю модель с ODIS…';
     try{
-      await prefetchLocalAsr({onProgress:p=>{
+      const ready=await prefetchLocalAsr({onProgress:p=>{
         if(p?.status==='progress') indicator.textContent='Загружаю локальную модель: '+Math.round(p.progress)+'% (текущий файл)';
+        else if(p?.status==='fallback') indicator.textContent='Основная модель недоступна, загружаю компактную…';
         else if(p?.status==='ready') indicator.textContent='Модель готова.';
       }});
-      indicator.textContent='Модель готова. Диктуйте на главном экране.';
+      indicator.textContent=(ready?.engine==='zipformer'?'Компактная модель готова.':'GigaAM готова.')+' Диктуйте на главном экране.';
       if(navigator.storage?.persist) try{await navigator.storage.persist()}catch{}
     }catch(e){indicator.textContent='Не удалось подготовить модель: '+e.message;}
     finally{
@@ -197,7 +198,7 @@ function dictationPage() {
       button.disabled=false;
     }
   };
-  return [h('h3.sect-title',{},'Vosk Russian Small'), h('div.group.glass',{},h('div.block',{},h('p.help',{},'Русская речь распознаётся нейросетью на телефоне. Ключи, учётные записи и сервер распознавания не нужны.'),indicator,button))];
+  return [h('h3.sect-title',{},'GigaAM-v4 · русский язык'), h('div.group.glass',{},h('div.block',{},h('p.help',{},'Русская речь распознаётся нейросетью на телефоне. Ключи, учётные записи и сервер распознавания не нужны.'),indicator,button)),lastVoicePanel()].filter(Boolean);
 }
 // ---------- «Оформление» ----------
 function lookPage() {
@@ -249,7 +250,6 @@ function switchEl(checked, onChange) {
 onCalChange(() => { if (page === 'gcal' && !$('settings').hidden) draw(); });
 
 function gcalPage() {
-  if(nativeVoiceAvailable()) return [h('div.group.glass',{},h('div.block',{},h('p.help',{},'Google Календарь доступен в веб-версии. В нативной тестовой сборке записи сохраняются локально; настройки копии не изменяются.')))];
   const g = ctx.state.settings.gcal;
   const out = [];
   const st = calStatus();

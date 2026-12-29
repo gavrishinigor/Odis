@@ -10,7 +10,6 @@ _draft-chat/
 # резервные копии задач
 odis-*.json
 
-# Локальная сборка iOS
-**/xcuserdata/
-**/DerivedData/
-**/*.xcuserstate
+# Build-time ASR downloads (pinned in tools/fetch-asr.py)
+asr/assets/
+.asr-downloads/

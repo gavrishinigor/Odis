@@ -1,8 +1,21 @@
-# Local speech recognition
-ODIS 0.8.1 uses Vosk Russian small 0.22 (Apache-2.0), via vosk-browser 0.0.8 (Apache-2.0).
-The original model archive SHA256: 961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4.
-Source: https://alphacephei.com/vosk/models ; mirror: https://huggingface.co/rhasspy/vosk-models/tree/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru .
-Runtime source: https://registry.npmjs.org/vosk-browser/-/vosk-browser-0.0.8.tgz
-https://github.com/ccoreilly/vosk-browser ; https://github.com/alphacep/vosk-api .
-Original files are repacked without model changes (Vosk browser requires model/ in gzip tar).
-Runtime and model are served solely from ODIS and cached for offline use.
+# Offline ASR — ODIS 0.8.3
+
+The browser uses Sherpa-ONNX WebAssembly (2.0.4), GigaAM-v4 Russian E2E CTC
+(INT8; 240292341 bytes, Sber GigaAM, MIT, ONNX conversion Altushkins pinned
+revision f19f6cc687410b5e9e5bb5953f8415feda43fc51), and an optional 2024
+Russian small Zipformer (Alpha Cephei; 27 MB INT8, via sherpa-onnx). The latter
+is a local fallback if the large model cannot be loaded. The model pipeline
+uses 16 kHz mono PCM. Audio never leaves the browser.
+
+`python3 tools/fetch-asr.py` materializes verified upstream assets in
+`asr/assets/` (ignored in Git; no huge model blobs). This happens at build time
+on GitHub Actions; the published PWA fetches only its own GitHub Pages URL.
+GigaAM is split into four cacheable files to avoid repository/file size limits.
+Source versions and SHA-256 values are pinned in the script.
+
+Upstream sources:
+- https://github.com/salute-developers/GigaAM
+- https://huggingface.co/Altushkins/GigaAM-v4-onnx
+- https://github.com/k2-fsa/sherpa-onnx
+- https://pub.dev/packages/sherpa_onnx_web
+- https://huggingface.co/alphacep/vosk-model-small-ru

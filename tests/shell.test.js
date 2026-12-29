@@ -114,16 +114,16 @@ test('двойной тап не меняет размеры рабочего с
   assert.match(read('css/app.css'),/--nav-bottom:20px/);
 });
 
-test('локальная диктовка использует единственный собственный источник, а веса поставляются с ODIS',()=>{
-  const worker=read('js/local-asr.js');
+test('локальная диктовка использует единственный собственный источник',()=>{
+  const worker=read('js/sherpa-worker.js');
   const app=read('js/app.js');
-  assert.match(worker,/Vosk\.Model/);
-  assert.match(worker,/url\.origin!==globalThis\.location\.origin/);
+  assert.match(worker,/OfflineRecognizer/);
+  assert.match(worker,/url\.origin!==self\.location\.origin/);
   assert.match(app,/localTranscribe\(/);
   assert.doesNotMatch(app,/new NativeSpeechRecorder|await transcribe\(/);
   assert.match(read('sw.js'),/ASR_CACHE/);
+  assert.match(read('.github/workflows/pages.yml'),/python3 tools\/fetch-asr\.py/);
   assert.match(read('.github/workflows/pages.yml'),/icons asr _site/);
-  for(const file of ['asr/vosk/vosk.js','asr/vosk/ru-small-0.22.tar.gz','asr/vosk/LICENSE']){
-    assert.ok(existsSync(join(ROOT,file)),file+' missing');
-  }
+  assert.match(read('tools/fetch-asr.py'),/d7a9a9a270802d340627375529a63cc9acb22d188736031b1090a596534aa096/);
+  assert.match(read('js/pcm-recorder.js'),/AudioWorkletNode/);
 });

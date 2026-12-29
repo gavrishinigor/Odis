@@ -1,8 +1,8 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.8.2'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.8.3'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
-const ASR_CACHE = 'odis-asr-vosk-ru-0.22-v1';
+const ASR_CACHE = 'odis-asr-sherpa-gigaam-v4-v1';
 const SHELL = [
   './',
   'index.html',
@@ -15,7 +15,11 @@ const SHELL = [
   'js/howto.js',
   'js/voice.js',
   'js/local-asr.js',
-  'js/native-voice.js',
+  'js/sherpa-worker.js',
+  'js/pcm-worklet.js',
+  'js/pcm-audio.js',
+  'js/pcm-recorder.js',
+  'js/voice-inbox.js',
   'js/version.js',
   'js/theme.js',
   'js/google.js',
@@ -58,13 +62,16 @@ self.addEventListener('fetch', (e) => {
   if (url.searchParams.has('odis-check')) return; // всегда проверяем свежую версию с сети
   // Large, pinned speech assets are lazy-downloaded once and survive app updates.
   if (url.pathname.includes('/asr/')) {
-    e.respondWith(caches.open(ASR_CACHE).then(async cache=>{
+    const job=caches.open(ASR_CACHE).then(async cache=>{
       const cached=await cache.match(req,{ignoreSearch:true});
-      if(cached)return cached;
+      if(cached)return {response:cached};
       const response=await fetch(req);
-      if(response.ok) { try { await cache.put(req,response.clone()); } catch { /* low storage: still run online */ } }
-      return response;
-    }));
+      return {response,cache,copy:response.ok?response.clone():null};
+    });
+    e.respondWith(job.then(x=>x.response));
+    // Stream directly to the worker and cache in parallel; don't buffer a 64 MB
+    // segment before the recognition engine can see its first byte.
+    e.waitUntil(job.then(x=>x.copy?x.cache.put(req,x.copy).catch(()=>{}):undefined).catch(()=>{}));
     return;
   }
 

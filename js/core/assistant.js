@@ -126,6 +126,11 @@ const endWord = '(?![\\p{L}\\d])';
 const recNumber = value => /^\d+$/u.test(value) ? Number(value) : value.toLowerCase().split(/\s+/u).reduce((n,w)=>n+(recordWords[w] ?? 0),0);
 const removePart = (text, match) => (text.slice(0, match.index)+' '+text.slice(match.index+match[0].length)).replace(/\s+/g,' ').trim();
 function clockResult(s, match, hour, minute=0, part='') {
+  const leadingPart=s.slice(0,match.index).match(/(?<![\p{L}\d])(утром|днем|вечером|ночью)[\s,;]+$/iu);
+  if(leadingPart){
+    if(!part)part=({утром:'утра',днем:'дня',вечером:'вечера',ночью:'ночи'})[leadingPart[1].toLowerCase()];
+    match={...match,0:leadingPart[0]+match[0],index:leadingPart.index};
+  }
   if (part && hour >= 1 && hour <= 12) {
     if (part==='утра') hour=hour===12?0:hour;
     else if (part==='вечера' || part==='дня') hour=hour<12?hour+12:hour;

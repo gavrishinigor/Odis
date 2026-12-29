@@ -17,36 +17,29 @@ test('локальный декодер: запасной AudioContext, если
   assert.deepEqual(Array.from(result),[0.25,0.5]);
   assert.equal(closed,1);
 });
-test('Vosk: сегменты до паузы и после неё сохраняются, модель загружается один раз',async()=>{
-  let loads=0, removes=0;
-  class Recognizer{
-    constructor(){this.handlers={};this.n=0;}
-    on(type,fn){this.handlers[type]=fn}
-    acceptWaveformFloat(pcm,rate){
-      assert.equal(rate,16000);assert.ok(pcm instanceof Float32Array);
-      this.n++;
-      queueMicrotask(()=>this.n===1?this.handlers.result({result:{text:'Купить хлеб'}}):this.handlers.partialresult({result:{partial:'и молоко'}}));
-    }
-    retrieveFinalResult(){queueMicrotask(()=>this.handlers.result({result:{text:'и молоко'}}))}
-    remove(){removes++}
+test('worker receives uncompressed PCM, keeps persistent worker across recordings',async()=>{
+  const calls=[];
+  class Worker{
+    postMessage(m,transfer){calls.push([m,transfer]);queueMicrotask(()=>this.onmessage({data:{id:m.id,type:m.type==='prefetch'?'ready':'result',text:'Купить хлеб',engine:m.engine}}))}
   }
-  const asr=createLocalAsr({modelLoader:async()=>{loads++;return {KaldiRecognizer:Recognizer}},decode:async()=>new Float32Array(20000).fill(.25),timeoutMs:1000});
+  let workers=0;const asr=createLocalAsr({workerFactory:()=>{workers++;return new Worker()},decode:async()=>Float32Array.from({length:16000},(_,i)=>.2*Math.sin(i*.05)),timeoutMs:1000});
   await asr.prefetch();
-  assert.equal(await asr.transcribe(new Blob(['audio'])),'Купить хлеб и молоко');
-  assert.equal(loads,1);assert.equal(removes,1);
+  assert.equal(await asr.transcribe(new Blob(['audio'])),'Купить хлеб');
+  assert.equal(workers,1);assert.equal(calls[1][0].engine,'gigaam');
+  assert.ok(calls[1][0].audio instanceof Float32Array);
+  assert.equal(calls[1][1][0],calls[1][0].audio.buffer);
 });
-test('Vosk: ошибка сбрасывает модель, а запись доступна повторно',async()=>{
-  let attempts=0,terminated=0;
-  class Recognizer{
-    constructor(){this.handlers={}}
-    on(type,fn){this.handlers[type]=fn}
-    acceptWaveformFloat(){queueMicrotask(()=>attempts===1?this.handlers.error({error:'local engine failed'}):this.handlers.partialresult({}))}
-    retrieveFinalResult(){queueMicrotask(()=>this.handlers.result({result:{text:'Повтор успешен'}}))}
-    remove(){}
+test('failed main model falls back to compact same-origin worker, not external ASR',async()=>{
+  const calls=[];let terminated=0;
+  class Worker{
+    postMessage(m){calls.push(m.engine);queueMicrotask(()=>this.onmessage({data:m.engine==='gigaam'?{id:m.id,type:'error',stage:'loading',message:'memory'}:{id:m.id,type:'result',text:'Повтор успешен'}}))}
+    terminate(){terminated++}
   }
-  const asr=createLocalAsr({modelLoader:async()=>{attempts++;return {KaldiRecognizer:Recognizer,terminate(){terminated++}}},decode:async()=>new Float32Array(16000).fill(.2),timeoutMs:1000});
-  const blob=new Blob(['audio']);
-  await assert.rejects(asr.transcribe(blob),/local engine failed/);
-  assert.equal(await asr.transcribe(blob),'Повтор успешен');
-  assert.equal(attempts,2);assert.equal(terminated,1);assert.equal(blob.size,5);
+  const asr=createLocalAsr({workerFactory:()=>new Worker(),decode:async()=>Float32Array.from({length:16000},(_,i)=>.2*Math.sin(i*.05)),timeoutMs:1000});
+  const progress=[];assert.equal(await asr.transcribe(new Blob(['audio']),{onProgress:p=>progress.push(p.status)}),'Повтор успешен');
+  assert.deepEqual(calls,['gigaam','zipformer']);assert.equal(terminated,1);assert.ok(progress.includes('fallback'));
+});
+test('empty or silent recording is not turned into hallucinated data',async()=>{
+  const asr=createLocalAsr({workerFactory:()=>{throw Error('must not start')},decode:async()=>new Float32Array(16000)});
+  await assert.rejects(asr.transcribe(new Blob(['silent'])),/почти нет звука/);
 });

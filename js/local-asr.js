@@ -1,3 +1,4 @@
+import { readPcmWav,conditionSpeech } from './pcm-audio.js';
 // Local-only recognition. Audio is decoded on the device, then transferred to
 // a same-origin Worker. Neither microphone samples nor text are sent anywhere.
 export const LOCAL_SAMPLE_RATE=16000;
@@ -60,6 +61,7 @@ export async function decodeRecordedAudio(blob,{
   if(LiveContext)factories.push(()=>new LiveContext({sampleRate:LOCAL_SAMPLE_RATE}),()=>new LiveContext());
   if(!factories.length)throw new Error('Браузер не поддерживает локальное декодирование аудио.');
   const source=await blob.arrayBuffer();
+  const direct=readPcmWav(source);if(direct)return direct;
   let lastError;
   for(const make of factories){
     let context;
@@ -76,92 +78,68 @@ export async function decodeRecordedAudio(blob,{
 }
 
 
-// Vosk-browser's actual decoder runs in its own embedded Web Worker. No
-// network recognition or nested worker is required. Assets are same-origin.
-const notify=(callback,value)=>{try{callback?.(value);}catch{/* progress cannot interrupt recognition */}};
-export async function loadVoskModel(){
-  await import('../asr/vosk/vosk.js');
-  const url=new URL('../asr/vosk/ru-small-0.22.tar.gz',import.meta.url);
-  if(url.origin!==globalThis.location.origin)throw new Error('Model must be same-origin');
-  const model=new globalThis.Vosk.Model(url.href,-2);
-  return new Promise((resolve,reject)=>{
-    let settled=false;
-    const finish=(error)=>{
-      if(settled)return;settled=true;
-      clearTimeout(timer);
-      if(error){try{model.terminate()}catch{};reject(error)}
-      else resolve(model);
+
+// The decoder lives in one isolated worker, avoiding main-thread stalls and
+// concurrent model allocations. A compact local model is a fallback only if
+// the high-accuracy engine cannot initialize or its worker crashes.
+const notify=(callback,value)=>{try{callback?.(value);}catch{}};
+export function createLocalAsr({
+  workerFactory=()=>new Worker(new URL('./sherpa-worker.js',import.meta.url)),
+  decode=decodeRecordedAudio, timeoutMs=6*60*1000
+}={}){
+  let worker=null,engine='gigaam',id=0,queue=Promise.resolve();
+  const jobs=new Map(),listeners=new Set();
+  function failAll(error){
+    const old=worker;worker=null;try{old?.terminate()}catch{}
+    for(const job of jobs.values()){clearTimeout(job.timer);job.reject(error);}jobs.clear();
+  }
+  function getWorker(){
+    if(worker)return worker;
+    const w=workerFactory();worker=w;
+    w.onmessage=({data:m})=>{
+      if(worker!==w)return;const job=jobs.get(m.id);if(!job)return;
+      if(m.type==='progress'){notify(job.onProgress,m.progress);for(const fn of listeners)if(fn!==job.onProgress)notify(fn,m.progress);return}
+      if(!['result','ready','error'].includes(m.type))return;
+      clearTimeout(job.timer);jobs.delete(m.id);
+      if(m.type==='error'){const e=Error(m.message);e.stage=m.stage;job.reject(e);}
+      else job.resolve(m);
     };
-    const timer=setTimeout(()=>finish(new Error('Не удалось загрузить локальную модель.')),180000);
-    model.on('load',m=>finish(m.result?null:new Error('Ошибка загрузки локальной модели.')));
-    model.on('error',m=>finish(new Error(m.error||'Ошибка локальной модели.')));
-  });
-}
-export function createLocalAsr({modelLoader=loadVoskModel,decode=decodeRecordedAudio,timeoutMs=180000}={}){
-  let model=null,loading=null,queue=Promise.resolve();
-  function getModel(){
-    if(model)return Promise.resolve(model);
-    if(!loading)loading=modelLoader().then(m=>{model=m;return m}).catch(e=>{loading=null;throw e});
-    return loading;
+    w.onerror=e=>{if(worker===w){const error=Error(e.message||'Локальный движок недоступен.');error.stage='worker';failAll(error);}};
+    w.onmessageerror=()=>{if(worker===w){const error=Error('Ошибка обмена с моделью.');error.stage='worker';failAll(error);}};
+    return w;
   }
-  function reset(){
-    try{model?.terminate()}catch{}
-    model=null;loading=null;
-  }
-  function recognize(m,audio){
+  function request(type,audio,onProgress){
     return new Promise((resolve,reject)=>{
-      const r=new m.KaldiRecognizer(LOCAL_SAMPLE_RATE);
-      const segments=[];
-      let offset=0, final=false, done=false;
-      const finish=(error)=>{
-        if(done)return;done=true;clearTimeout(timer);
-        try{r.remove()}catch{}
-        if(error)reject(error);
-        else{
-          const text=segments.join(' ').trim();
-          if(text)resolve(text);
-          else reject(new Error('Речь не распознана. Можно повторить обработку записи.'));
-        }
-      };
-      const timer=setTimeout(()=>finish(new Error('Распознавание не завершилось вовремя.')),timeoutMs);
-      const next=()=>{
-        if(done)return;
-        if(offset<audio.length){
-          // Await the result/partial acknowledgement from each chunk. A long
-          // utterance with pauses never loses its intermediate final segments.
-          const end=Math.min(offset+LOCAL_SAMPLE_RATE,audio.length);
-          r.acceptWaveformFloat(audio.subarray(offset,end),LOCAL_SAMPLE_RATE);
-          offset=end;
-        }else if(!final){final=true;r.retrieveFinalResult();}
-      };
-      r.on('error',m=>finish(new Error(m.error||'Ошибка распознавания.')));
-      r.on('partialresult',()=>{if(!final)next()});
-      r.on('result',m=>{
-        if(m.result?.text?.trim())segments.push(m.result.text.trim());
-        if(final)finish();else next();
-      });
-      try{next()}catch(e){finish(e)}
+      const n=++id;let w;
+      try{w=getWorker();}catch(e){e.stage='worker';reject(e);return}
+      const timer=setTimeout(()=>{const e=Error('Модель не ответила вовремя.');e.stage='worker';failAll(e);},timeoutMs);
+      jobs.set(n,{resolve,reject,timer,onProgress});
+      try{
+        // Keep original PCM on the page for fallback or retry.
+        const copy=audio?.slice();w.postMessage({id:n,type,engine,audio:copy},copy?[copy.buffer]:[]);
+      }catch(e){clearTimeout(timer);jobs.delete(n);e.stage='worker';reject(e);}
     });
   }
+  async function run(type,audio,onProgress){
+    try{return await request(type,audio,onProgress)}catch(error){
+      if(engine!=='gigaam'||error.stage==='empty')throw error;
+      failAll(error);engine='zipformer';notify(onProgress,{status:'fallback'});for(const fn of listeners)if(fn!==onProgress)notify(fn,{status:'fallback'});
+      return request(type,audio,onProgress);
+    }
+  }
+  function enqueue(fn){const job=queue.then(fn);queue=job.catch(()=>{});return job}
   return{
     prefetch({onProgress}={}){
-      notify(onProgress,{status:'loading'});return getModel().then(()=>undefined);
+      return enqueue(()=>run('prefetch',null,onProgress));
     },
     async transcribe(blob,{onProgress}={}){
-      notify(onProgress,{status:'decode'});
-      const audio=await decode(blob);
-      if(!(audio instanceof Float32Array)||!audio.length)throw new Error('Нет звуковых данных после декодирования.');
-      let peak=0,sum=0;
-      for(const sample of audio){peak=Math.max(peak,Math.abs(sample));sum+=sample*sample}
-      if(peak<.003||Math.sqrt(sum/audio.length)<.0003)throw new Error('В записи слишком мало звука. Проверьте микрофон.');
-      if(!model)notify(onProgress,{status:'model'});
-      const run=async()=>{
-        const m=await getModel();
-        notify(onProgress,{status:'transcribing'});
-        try{return await recognize(m,audio)}catch(e){reset();throw e}
-      };
-      const job=queue.then(run);queue=job.catch(()=>{});return job;
-    },
+      notify(onProgress,{status:'decode'});const input=await decode(blob);
+      if(!(input instanceof Float32Array)||!input.length)throw Error('Нет звуковых данных.');
+      const audio=conditionSpeech(input);
+      if(onProgress)listeners.add(onProgress);
+      try{const result=await enqueue(()=>run('transcribe',audio,onProgress));return result.text;}
+      finally{listeners.delete(onProgress);}
+    }
   };
 }
 const local=createLocalAsr();
