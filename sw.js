@@ -1,6 +1,6 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.7.0'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.7.1'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
 const SHELL = [
   './',
@@ -15,7 +15,6 @@ const SHELL = [
   'js/voice.js',
   'js/version.js',
   'js/theme.js',
-  'js/bg.js',
   'js/google.js',
   'js/calsync.js',
   'js/core/assistant.js',
@@ -25,7 +24,6 @@ const SHELL = [
   'js/core/rules.js',
   'js/core/store.js',
   'js/core/color.js',
-  'js/core/image.js',
   'js/core/gcal.js',
   'icons/icon-180.png',
   'icons/icon-192.png',

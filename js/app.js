@@ -8,7 +8,6 @@ import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from 
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
 import { applyLook } from './theme.js';
-import { loadBg, applyBg } from './bg.js';
 import { initCalSync, scheduleSync, runSync, reauth, calStatus, onCalChange } from './calsync.js';
 
 const storage = safeStorage();
@@ -98,7 +97,6 @@ function render() {
   const folder = folderForView(view);
   $('app').dataset.screen = home || view === 'month' ? view : 'detail';
   $('homeView').hidden = !home;
-  $('dayLayer').hidden = true;
   $('detailHead').hidden = home || view === 'month';
   $('monthVoice').hidden = true;
   $('navToday').setAttribute('aria-current', view === 'month' && selectedDate === t ? 'page' : 'false');
@@ -122,8 +120,6 @@ function renderHome(t) {
     svg(icon), h('span.route-label', {}, title), n ? h('span.route-count', { 'aria-label': `Записей: ${n}` }, n) : null);
   $('planRoutes').replaceChildren(button('soon', 'Ближайшие дни', 'clock'), button('done', 'Выполненные', 'check'), button('month', 'Календарь', 'cal'));
   $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
-  const times = open.filter((item) => item.time).slice(0, 3);
-  $('dayLayer').replaceChildren(h('p', {}, 'Сегодня'), ...times.map((item) => h('div', {}, h('span', {}, item.title), h('time', { datetime: item.time }, item.time))));
 }
 
 function renderFolder(folder, t) {
@@ -472,7 +468,7 @@ $('dockForm').addEventListener('submit', async (e) => {
   if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
   input.readOnly = true;
   try {
-    if (await (voiceFromKeyboard ? reviewVoice(text) : handleText(text, 'text'))) {
+    if (await (voiceFromKeyboard ? saveVoice(text) : handleText(text, 'text'))) {
       input.value = '';
       input.dispatchEvent(new Event('input'));
       showCapture(false);
@@ -523,120 +519,39 @@ async function handleText(text, source) {
   }
 }
 
-const voiceDialog = $('voiceReview');
-const voiceForm = $('voiceForm');
-const voiceFields = voiceForm.elements;
-let voiceBatch = null;
-const voiceLabels = { due: 'дату', time: 'время', folder: 'папку', calendar: 'маршрут Google Календаря' };
-
-function refreshVoiceFields() {
-  const note = voiceFields.kind.value === 'note';
-  $('voiceVolume').hidden = note;
-  voiceFields.title.maxLength = note ? 2000 : 200;
-}
-
-function displayVoiceDraft() {
-  const { transcript, proposals, index } = voiceBatch;
-  const draft = proposals[index];
-  const complete = draft.type === 'done';
-  $('voiceTranscript').textContent = transcript;
-  $('voiceSequence').textContent = `Черновик ${index + 1} из ${proposals.length}`;
-  $('voiceSequence').hidden = proposals.length < 2;
-  $('voicePart').textContent = draft.segment;
-  $('voicePart').hidden = proposals.length < 2;
-  $('voiceFields').hidden = complete;
-  $('voiceFields').disabled = complete;
-  $('voiceCompletion').hidden = !complete;
-  $('voiceCompletion').textContent = complete ? `Отметить выполненной: ${draft.query}` : '';
-  $('voiceSave').textContent = complete ? 'Подтвердить выполнение' : 'Подтвердить и сохранить';
-  for (const field of ['kind', 'title', 'due', 'time', 'object', 'volume']) voiceFields[field].value = draft[field] || '';
-  voiceFields.title.setCustomValidity('');
-  for (const field of ['folder', 'calendar']) {
-    const options = field === 'folder'
-      ? [['none', 'Без папки'], ...Object.entries(FOLDERS)]
-      : [['default', 'По настройкам'], ['true', 'В Google Календарь'], ['false', 'Только в ODIS']];
-    voiceFields[field].replaceChildren(...(draft.hints[field] ? [['', 'Выберите значение'], ...options] : options)
-      .map(([value, label]) => h('option', { value }, label)));
-    voiceFields[field].value = draft.hints[field] ? '' : field === 'folder'
-      ? draft.folder || 'none' : draft.calendar == null ? 'default' : String(draft.calendar);
-  }
-  const conflicts = Object.keys(voiceLabels).filter((field) => draft.hints[field]);
-  for (const field of ['time', 'folder', 'calendar']) voiceFields[field].required = Boolean(draft.hints[field]);
-  $('voiceQuestion').hidden = !conflicts.length && !draft.needsReview;
-  $('voiceQuestion').textContent = conflicts.length
-    ? `Уточните ${conflicts.map((field) => voiceLabels[field]).join(', ')}.`
-    : 'Уточните тип и поля записи перед сохранением.';
-  voiceFields.resolved.checked = false;
-  voiceFields.resolved.required = draft.needsReview && !complete;
-  $('voiceResolve').hidden = !voiceFields.resolved.required;
-  $('voiceSaveError').hidden = true;
-  refreshVoiceFields();
-}
-
-async function reviewVoice(text) {
+// После диктовки все предложения записываются одной транзакцией.
+// Сомнения остаются черновиками, а отмена возвращает весь голосовой ввод.
+async function saveVoice(text, { partial = false } = {}) {
   busy = true;
+  hideSnack();
   status('Разбираю диктовку…', { ms: 0 });
   try {
-    const proposals = await prepareVoiceDrafts({ text, today: app.today(), selectedDate: captureDate || (app.view === 'month' ? selectedDate : app.today()), settings: app.state.settings, secrets: app.secrets });
+    const date = captureDate || (app.view === 'month' ? selectedDate : app.today());
+    const proposals = await prepareVoiceDrafts({ text, today: app.today(), selectedDate: date, settings: app.state.settings, secrets: app.secrets });
     if (!proposals.length) { status('Не удалось разобрать запись. Проверьте текст.', { error: true }); return false; }
-    voiceBatch = { transcript: text, proposals, index: 0 };
-    displayVoiceDraft();
-    voiceDialog.showModal();
+    const snap = snapshot();
+    let result;
+    if (!commitTasks(next => { result = S.applyVoiceDrafts(next, proposals, date, new Date(), { partial }); })) return false;
+    if (result.added.length) {
+      // Показываем первую созданную запись, чтобы результат был сразу виден.
+      selectedDate = result.added[0].due;
+      go('month');
+    } else render();
+    const parts = [];
+    if (result.added.length === 1 && !result.drafts.length) parts.push('Сохранено: ' + result.added[0].title.slice(0, 100));
+    else if (result.added.length > result.drafts.length) parts.push('Сохранено: ' + (result.added.length - result.drafts.length));
+    if (result.drafts.length) parts.push('Черновики: ' + result.drafts.length + ' (можно поправить)');
+    if (result.done.length) parts.push(result.done.length === 1 ? 'Выполнено: ' + result.done[0].title : 'Выполнено: ' + result.done.length);
+    const changed = result.added.length || result.done.length;
     status('');
-    return true;
+    snackbar(parts.join(' · ') || 'Записей не найдено', changed ? () => restore(snap) : null, 9000);
+    voiceFromKeyboard = false;
+    return Boolean(changed);
   } catch (error) {
-    status(`Не удалось разобрать диктовку: ${error.message}`, { error: true });
+    status('Не удалось сохранить диктовку: ' + error.message, { error: true });
     return false;
   } finally { busy = false; }
 }
-
-voiceFields.kind.addEventListener('change', refreshVoiceFields);
-voiceFields.title.addEventListener('input', () => voiceFields.title.setCustomValidity(''));
-$('voiceCancel').addEventListener('click', () => voiceDialog.close());
-voiceDialog.addEventListener('close', () => {
-  voiceBatch = null;
-  voiceFromKeyboard = false;
-  $('micBtn').focus({ preventScroll: true });
-});
-voiceForm.addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (!voiceBatch || !voiceDialog.open) return;
-  const draft = voiceBatch.proposals[voiceBatch.index];
-  const title = voiceFields.title.value.trim();
-  if (draft.type !== 'done' && !title) { voiceFields.title.focus(); return; }
-  if (draft.type !== 'done' && draft.needsTitleReview && title === draft.title) {
-    voiceFields.title.setCustomValidity('Уточните название, оставив выбранный вариант.');
-    voiceFields.title.reportValidity();
-    return;
-  }
-  const calendar = voiceFields.calendar.value;
-  const command = draft.type === 'done' ? { type: 'done', query: draft.query } : {
-    type: 'add', title, kind: voiceFields.kind.value === 'note' ? 'note' : 'task', entryType: voiceFields.kind.value, due: voiceFields.due.value,
-    time: voiceFields.time.value || null, object: voiceFields.object.value, volume: voiceFields.volume.value,
-    folder: validFolder(voiceFields.folder.value) ? voiceFields.folder.value : null,
-    calendar: calendar === 'default' ? (['event', 'reminder'].includes(voiceFields.kind.value) ? true : null) : calendar === 'true', source: 'voice', preserveEmptyTime: true,
-  };
-  const snap = snapshot();
-  let result;
-  if (!commitTasks((next) => { result = S.applyCommands(next, [command]); })) {
-    $('voiceSaveError').hidden = false;
-    return;
-  }
-  const entry = result.added[0];
-  if (entry && app.view === 'month') selectedDate = entry.due;
-  render();
-  if (++voiceBatch.index < voiceBatch.proposals.length) {
-    displayVoiceDraft();
-    voiceFields.kind.focus();
-  } else {
-    voiceDialog.close();
-    showCapture(false);
-  }
-  const changed = entry || result.done[0];
-  const message = entry ? `Сохранено: ${entry.title}` : result.done[0] ? `Выполнено: ${result.done[0].title}`
-    : result.ambiguous.length ? 'Найдено несколько задач. Уточните название.' : 'Задача не найдена.';
-  snackbar(message, changed ? () => restore(snap) : null);
-});
 
 const recorder = new Recorder();
 let speech = null;
@@ -709,10 +624,12 @@ async function finishRecording() {
   status('Расшифровываю…', { ms: 0 });
   try {
     let text;
+    let partial = false;
     if (captureMethod === 'native') {
       const result = await speech.stop();
       if (result.error && !result.text) throw new Error(result.error);
       text = result.text;
+      partial = Boolean(result.error || result.partial);
       if (!text) throw new Error('Ничего не расслышал — попробуйте ещё раз');
     } else {
       const rec = await recorder.stop();
@@ -722,13 +639,13 @@ async function finishRecording() {
       }
       text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
     }
-    if (await reviewVoice(text)) {
+    if (await saveVoice(text, { partial })) {
       setMic('idle');
       showCapture(false);
     } else {
       // Сохраняем расшифрованный текст, но клавиатуру не открываем автоматически.
       voiceFromKeyboard = true;
-      input.value = [input.value.trim(), text].filter(Boolean).join(' ');
+      input.value = [input.value.trim(), text].filter(Boolean).join('. ');
       input.dispatchEvent(new Event('input'));
       showCapture(true);
       $('dockForm').hidden = false;
@@ -782,11 +699,37 @@ window.addEventListener('storage', (e) => {
   if (e.key === S.STATE_KEY) { app.state = S.load(storage); render(); }
 });
 
+function syncDeviceLayout() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPod|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const root = document.documentElement;
+  root.dataset.platform = ios ? 'ios' : /Android/i.test(ua) ? 'android' : 'desktop';
+  root.dataset.mode = isStandalone() ? 'standalone' : 'browser';
+}
+syncDeviceLayout();
+matchMedia('(display-mode: standalone)').addEventListener?.('change', syncDeviceLayout);
+
+// Retire only the obsolete imported wallpaper; never clear localStorage, task data or API keys.
+function removeLegacyWallpaper() {
+  if (!globalThis.indexedDB) return;
+  try {
+    const request = indexedDB.open('odis-media', 1);
+    request.onupgradeneeded = () => request.transaction.abort();
+    request.onerror = event => event.preventDefault();
+    request.onsuccess = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('files')) { db.close(); return; }
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').delete('background');
+      tx.oncomplete = tx.onabort = tx.onerror = () => db.close();
+    };
+  } catch { /* never affect app launch */ }
+}
 async function boot() {
+  removeLegacyWallpaper();
   applyLook(app.state.settings.look);
   initCalSync(app);
   checkDay();
-  if (app.state.settings.look.hasBg) applyBg(await loadBg());
   runSync().catch(() => { /* ошибки покажет статус */ });
   if (storage.volatile) status('Хранилище недоступно (приватный режим?) — задачи не сохранятся', { error: true, ms: 8000 });
   try {

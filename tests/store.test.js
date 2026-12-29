@@ -159,7 +159,8 @@ test('оформление: значения по умолчанию, почин
   assert.equal(l.accent, 'cappuccino');
   assert.equal(l.glass, 95);
   assert.equal(l.blur, 0);
-  assert.equal(l.rain, false);
+  assert.equal('rain' in l, false);
+  assert.equal('hasBg' in normalizeLook({hasBg:true}), false);
   assert.equal(l.extra, 1); // незнакомое не удаляем
   assert.equal(migrate({ settings: { look: { theme: 'dark', accent: 'mocha' } } }).settings.look.accent, 'mocha');
 });

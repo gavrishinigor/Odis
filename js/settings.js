@@ -6,7 +6,6 @@ import { h, ICONS, confirmBox, snackbar } from './ui.js';
 import { APP_VERSION } from './version.js';
 import { howtoNodes } from './howto.js';
 import { applyLook } from './theme.js';
-import { saveBg, deleteBg, loadBg, compressImage, applyBg } from './bg.js';
 import { looksLikeClientId, REMIND_OPTIONS, ALLDAY_OPTIONS } from './core/gcal.js';
 import { prepare, ready, signIn, signOut, getToken, tokenExpiresAt } from './google.js';
 import { runSync, reauth, calStatus, onCalChange } from './calsync.js';
@@ -67,7 +66,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'Вид'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'look'; draw(); } },
-        h('span.grow', {}, 'Оформление', h('span.sub', {}, 'Тема, цвет кнопок, плашки, фон')),
+        h('span.grow', {}, 'Оформление', h('span.sub', {}, 'Тема, цвет кнопок, плашки')),
         h('span.val', {}, `${themeName} · ${ACCENTS[look.accent].name}`),
         h('span', { html: ICONS.chev }))),
 
@@ -152,7 +151,6 @@ function importCopy() {
     });
     if (!ok) return;
     const before = ctx.state;
-    r.state.settings.look.hasBg = before.settings.look.hasBg;
     S.rollover(r.state, ctx.today());
     if (!ctx.persist(r.state)) { snackbar('Не удалось загрузить копию. Данные не заменены.'); return; }
     applyLook(ctx.state.settings.look);
@@ -346,30 +344,11 @@ function lookPage() {
         onclick: () => { set({ accent: id }); draw(); },
       }, h('b', { style: `background:${document.documentElement.dataset.theme === 'light' ? a.light : a.dark}` }), a.name))))));
 
-  // Плашки
+  // Оформление диалогов; рабочий стол использует согласованную синюю тему.
   out.push(h('h3.sect-title', {}, 'Плашки'));
-  out.push(h('div.group.glass', {},
-    h('div.block', {},
-      range('Прозрачность', look.glass, 20, 95, 1, (v) => `${v}%`, (v) => set({ glass: v })),
-      range('Размытие фона', look.blur, 0, 40, 1, (v) => String(v), (v) => set({ blur: v })),
-      h('p.help', {}, 'Если текст плохо читается на вашем фото — убавьте прозрачность или добавьте размытие.')),
-    h('label.row', {},
-      h('span.grow', {}, 'Капли дождя', h('span.sub', {}, 'Отключаются сами при «Уменьшении движения»')),
-      switchEl(look.rain, (v) => set({ rain: v })))));
-
-  // Фон
-  out.push(h('h3.sect-title', {}, 'Фон'));
-  const preview = h('div.bg-preview', {});
-  if (look.hasBg) loadBg().then((b) => { if (b) preview.style.backgroundImage = `url("${URL.createObjectURL(b)}")`; });
-  else preview.classList.add('bg-default');
-  const pick = h('button.btn.primary', { type: 'button', onclick: () => pickBg(pick) }, 'Выбрать фото');
   out.push(h('div.group.glass', {}, h('div.block', {},
-    look.hasBg ? preview : h('p.help', {}, 'Сейчас фон зависит от темы. Можно поставить своё фото.'),
-    pick,
-    look.hasBg ? h('button.btn.danger', { type: 'button', onclick: async () => {
-      await deleteBg(); set({ hasBg: false }); applyBg(null); draw(); snackbar('Вернул фон по умолчанию');
-    } }, 'Убрать фото') : null,
-    h('p.help', {}, 'Фото хранится только на этом телефоне: не уходит в интернет и не попадает в резервную копию. Лучше вертикальное, спокойное сверху.'))));
+    range('Прозрачность', look.glass, 20, 95, 1, (v) => `${v}%`, (v) => set({ glass: v })),
+    range('Размытие', look.blur, 0, 40, 1, (v) => String(v), (v) => set({ blur: v })))));
   return out;
 }
 
@@ -386,30 +365,6 @@ function switchEl(checked, onChange) {
   const inp = h('input', { type: 'checkbox', role: 'switch', checked });
   inp.addEventListener('change', () => onChange(inp.checked));
   return h('span.switch', {}, inp, h('span.track'), h('span.knob'));
-}
-
-function pickBg(btn) {
-  const inp = h('input', { type: 'file', accept: 'image/*' });
-  inp.addEventListener('change', async () => {
-    const f = inp.files?.[0];
-    if (!f) return;
-    btn.disabled = true;
-    btn.textContent = 'Обрабатываю…';
-    try {
-      const blob = await compressImage(f);
-      await saveBg(blob);
-      const look = ctx.state.settings.look;
-      look.hasBg = true;
-      save();
-      applyBg(blob);
-      snackbar('Фон установлен');
-    } catch (e) {
-      await confirmBox({ title: 'Не получилось', text: e?.message || 'Не удалось сохранить фото', cancel: null });
-    } finally {
-      draw();
-    }
-  });
-  inp.click();
 }
 
 // ---------- «Google Календарь» ----------

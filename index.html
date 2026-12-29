@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик задач и заметок">
-  <meta name="odis-version" content="0.7.0">
+  <meta name="odis-version" content="0.7.1">
   <meta name="theme-color" content="#07132d">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -19,11 +19,9 @@
   <script type="module" src="js/launch.js"></script>
 </head>
 <body>
-  <div class="bg" id="bg" aria-hidden="true"></div>
-  <div class="rain" id="rain" aria-hidden="true"></div>
+
 
   <div id="app" class="app" data-screen="month">
-    <div class="day-layer" id="dayLayer" aria-hidden="true"></div>
     <div class="settings-anchor" id="settingsAnchor">
       <button id="openSettings" class="app-gear" type="button" aria-label="Настройки" aria-expanded="false" aria-controls="settingsMenu">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.4 1.4.8 2.4-.7 2 3.5-1.8 1.7v1.6l1.8 1.7-2 3.5-2.4-.7-1.4.8-.6 2.4h-4l-.6-2.4-1.4-.8-2.4.7-2-3.5 1.8-1.7v-1.6l-1.8-1.7 2-3.5 2.4.7 1.4-.8z" transform="translate(0 .5)"/></svg>
@@ -133,39 +131,6 @@
       </div>
     </form>
   </section>
-
-  <dialog class="voice-review" id="voiceReview" aria-labelledby="voiceReviewTitle">
-    <h2 id="voiceReviewTitle">Проверка диктовки</h2>
-    <p id="voiceSequence" role="status" hidden></p>
-    <div class="voice-transcript"><span>Распознанный текст</span><p id="voiceTranscript"></p></div>
-    <form id="voiceForm" class="form">
-      <p id="voicePart" class="sheet-note" hidden></p>
-      <p id="voiceQuestion" class="voice-question" role="status" hidden></p>
-      <p id="voiceCompletion" hidden></p>
-      <fieldset id="voiceFields" class="form">
-        <div class="field-row">
-          <label class="field"><span>Тип</span><select name="kind"><option value="task">Задача</option><option value="note">Заметка</option><option value="event">Встреча / событие</option><option value="reminder">Напоминание</option></select></label>
-          <label class="field"><span>Папка</span><select name="folder"></select></label>
-        </div>
-        <label class="field"><span>Название</span><textarea name="title" rows="2" required></textarea></label>
-        <div class="field-row">
-          <label class="field"><span>Дата</span><input name="due" type="date" required></label>
-          <label class="field"><span>Время</span><input name="time" type="time"></label>
-        </div>
-        <div class="field-row">
-          <label class="field"><span>Адрес или объект</span><input name="object" maxlength="80"></label>
-          <label class="field" id="voiceVolume"><span>Объём</span><input name="volume" maxlength="40"></label>
-        </div>
-        <label class="field"><span>Google Календарь</span><select name="calendar"></select></label>
-      </fieldset>
-      <label id="voiceResolve" hidden><input name="resolved" type="checkbox"> Я уточнил спорные поля</label>
-      <p id="voiceSaveError" class="voice-question" role="alert" hidden>Не удалось сохранить. Повторите попытку.</p>
-      <div class="sheet-actions">
-        <button type="button" class="btn" id="voiceCancel">Отмена</button>
-        <button type="submit" class="btn primary" id="voiceSave">Подтвердить и сохранить</button>
-      </div>
-    </form>
-  </dialog>
 
   <!-- Настройки -->
   <section class="panel" id="settings" aria-labelledby="settingsTitle" hidden>

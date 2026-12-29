@@ -66,3 +66,14 @@ test('все js-файлы приложения синтаксически ко�
     catch (e) { assert.fail(`${f}: ${String(e.stderr).split('\n').slice(0, 5).join(' ')}`); }
   }
 });
+
+test('единый экран без старых обоев: безопасная зона и независимая прокрутка списка', () => {
+  const html = read('index.html');
+  const css = read('css/app.css');
+  assert.doesNotMatch(html, /id="(?:bg|rain|dayLayer)"/);
+  assert.doesNotMatch(read('js/app.js'), /loadBg|applyBg/);
+  assert.match(css, /--nav-bottom:max\(6px,calc\(var\(--sab\) - 10px\)\)/);
+  assert.match(css, /#app #monthAgenda[^}]*overflow-y:auto/);
+  assert.match(css, /html,body[^}]*overscroll-behavior:none/);
+  assert.match(css, /month-agenda-panel \.card:last-child[^}]*border:1px solid/);
+});

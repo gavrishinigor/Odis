@@ -86,7 +86,7 @@ export async function prepareVoiceDrafts({ text, today, selectedDate, settings, 
       : [parsed];
     for (const command of commands) {
       if (command.type === 'done') {
-        drafts.push({ ...command, segment: part, hints: {}, needsReview: alternatives });
+        drafts.push({ ...command, segment: part, hints: {}, needsReview: alternatives, trustedCompletion: parsed.type === 'done' });
         continue;
       }
       if (command.type !== 'add') continue;

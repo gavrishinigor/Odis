@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NativeSpeechRecorder, transcribe } from '../js/voice.js';
 import { prepareVoiceDrafts } from '../js/core/assistant.js';
-import { emptyState, addTask, migrate, rollover, todayOpen, exportBackup, importBackup } from '../js/core/store.js';
+import { emptyState, addTask, migrate, rollover, todayOpen, exportBackup, importBackup, applyVoiceDrafts } from '../js/core/store.js';
+import { wantsEvent, DEFAULT_GCAL } from '../js/core/gcal.js';
 import { DEFAULT_SETTINGS } from '../js/core/store.js';
 
 const settings = { brain: { ...DEFAULT_SETTINGS.brain, enabled: true, consent: true } };
@@ -100,4 +101,80 @@ test('прошедшие встречи и напоминания остаютс
   assert.equal(rollover(state,'2026-12-29'),1);
   assert.deepEqual([event.due,reminder.due,task.due],[date,date,'2026-12-29']);
   assert.deepEqual(todayOpen(state,'2026-12-29').map(t=>t.id),[task.id]);
+});
+
+
+const saveDictation = async (text, state = emptyState(), options = {}) =>
+  applyVoiceDrafts(state, await prepare(text), opts.selectedDate, new Date(2026, 11, 29, 12), options);
+
+test('автосохранение нескольких записей без формы подтверждения сохраняет типы, дату, время, папки', async () => {
+  const state = emptyState();
+  const r = await saveDictation('Купи молоко. Напомни завтра в 10 позвонить маме. Назначь встречу с Иваном первого января в 14:30. Сделай заметку в папку Работа: сверить размеры.', state);
+  assert.equal(r.added.length, 4);
+  assert.equal(r.drafts.length, 0);
+  assert.equal(state.tasks.length, 4);
+  assert.deepEqual(state.tasks.map(t => [t.kind, t.entryType, t.due, t.time, t.folder]), [
+    ['task',undefined,'2027-01-05',null,'home'],
+    ['task','reminder','2026-12-30','10:00','family'],
+    ['task','event','2027-01-01','14:30',null],
+    ['note',undefined,'2027-01-05',null,'work'],
+  ]);
+  assert.equal(state.tasks[1].calendar, true);
+});
+
+test('сомнительная диктовка остаётся черновиком с исходными словами и не синхронизируется', async () => {
+  const state = emptyState();
+  const phrase='Напомни завтра или послезавтра в 10 позвонить маме';
+  const r=await saveDictation(phrase,state);
+  assert.equal(r.drafts.length,1);
+  assert.equal(r.added[0].title,phrase);
+  assert.equal(r.added[0].due,opts.selectedDate);
+  assert.equal(r.added[0].draft,true);
+  assert.equal(wantsEvent(r.added[0],DEFAULT_GCAL),false);
+  const r2=await saveDictation('Церезит СЕ 40 антрацит две пачки',state);
+  assert.equal(r2.drafts.length,1);
+  assert.match(r2.added[0].title,/Церезит СЕ 40/);
+});
+
+test('точное однозначное выполнение допустимо, не найденное/фрагментарное/неоднозначное не трогает другие задачи', async () => {
+  const state=emptyState();
+  const a=addTask(state,{title:'Купить хлеб',due:opts.today});
+  const b=addTask(state,{title:'Купить хлеб белый',due:opts.today});
+  const c=addTask(state,{title:'Позвонить маме',due:opts.today});
+  const d=addTask(state,{title:'Позвонить маме',due:opts.selectedDate});
+  const exact=await saveDictation('Отметь купить хлеб выполненной',state);
+  assert.deepEqual(exact.done.map(x=>x.id),[a.id]);
+  assert.equal(b.done,false);
+  for (const text of ['Отметь купить выполненной','Отметь позвонить маме выполненной','Отметь заказать кофе выполненной']) {
+    const r=await saveDictation(text,state);
+    assert.equal(r.done.length,0);
+    assert.equal(r.drafts.length,1);
+    assert.equal(r.drafts[0].kind,'note');
+    assert.equal(r.drafts[0].title,text);
+  }
+  assert.deepEqual([b.done,c.done,d.done],[false,false,false]);
+});
+
+test('частичная расшифровка после сбоя не закрывает задачи и не превращается в уверенную запись', async () => {
+  const state=emptyState();
+  const task=addTask(state,{title:'Купить хлеб',due:opts.today});
+  const done=await saveDictation('Отметь купить хлеб выполненной',state,{partial:true});
+  assert.equal(task.done,false);
+  assert.equal(done.drafts.length,1);
+  const add=await saveDictation('Назначь встречу завтра в 10',state,{partial:true});
+  assert.equal(add.drafts.length,1);
+  assert.equal(wantsEvent(add.drafts[0],DEFAULT_GCAL),false);
+});
+
+test('браузер: неокончательное распознавание сохраняется как частичная фраза', async () => {
+  class FakeRecognition { start() {} stop() { this.onend(); } }
+  const r = new NativeSpeechRecorder({ Recognition: FakeRecognition });
+  r.start();
+  r.recognition.onresult({results:[
+    {isFinal:true,0:{transcript:'Купи молоко.'}},
+    {isFinal:false,0:{transcript:'Отметь купить хлеб'}},
+  ]});
+  const data=await r.stop();
+  assert.equal(data.text,'Купи молоко. Отметь купить хлеб');
+  assert.equal(data.partial,true);
 });

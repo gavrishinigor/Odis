@@ -1,5 +1,4 @@
-/* ODIS 0.2 — «стекло поверх фото»: почти прозрачные плашки с размытием, кофейные акценты,
-   дневная и ночная темы (фон остаётся тем же, меняются плашки и текст — как в macOS).
+/* ODIS — стили диалогов и синего календарного рабочего стола.
    Опора: Apple HIG Materials (стеклянный слой управления поверх контента), HIG Accessibility
    (цели 44pt, контраст ≥4.5:1 — за счёт тонировки стекла и размытия, Reduce Motion / Reduce Transparency),
    web.dev Learn PWA (safe-area, theme-color, overscroll). Анимации — только transform и opacity. */
@@ -76,31 +75,6 @@ svg { display: block; }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-
-/* ---------- фон ---------- */
-.bg {
-  position: fixed; inset: 0; z-index: 0;
-  /* по умолчанию — «вечер в кофейне»: тёплый градиент и огни за окном */
-  background:
-    radial-gradient(60px 60px at 18% 22%, rgba(255, 196, 120, 0.55), transparent 70%),
-    radial-gradient(44px 44px at 72% 16%, rgba(255, 120, 90, 0.45), transparent 70%),
-    radial-gradient(70px 70px at 84% 34%, rgba(255, 214, 150, 0.42), transparent 70%),
-    radial-gradient(38px 38px at 40% 30%, rgba(140, 220, 160, 0.30), transparent 70%),
-    radial-gradient(52px 52px at 58% 40%, rgba(255, 180, 110, 0.40), transparent 70%),
-    radial-gradient(120% 70% at 50% 0%, #4a3a33 0%, #2a1d16 55%, #160e09 100%);
-  background-repeat: no-repeat;
-}
-.bg.photo { background-size: cover; background-position: center; }
-.bg::after {
-  content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, var(--shade-top) 0%, transparent 26%, transparent 62%, var(--shade-bot) 100%);
-}
-.rain { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
-.rain i {
-  position: absolute; top: -24px; width: 1.5px; height: 16px; border-radius: 1px;
-  background: linear-gradient(transparent, rgba(255, 255, 255, 0.55));
-  animation: fall linear infinite; will-change: transform;
-}
 
 /* ---------- стекло ---------- */
 .glass {
@@ -362,7 +336,6 @@ input[type="range"]::-moz-range-track { height: 5px; border-radius: 3px; backgro
 input[type="range"]::-moz-range-progress { height: 5px; border-radius: 3px; background: var(--acc); }
 input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 0; }
 
-.bg-preview { height: 120px; border-radius: 16px; background-size: cover; background-position: center; border: 1px solid var(--edge); }
 
 .plate { padding: 12px 14px; border-radius: 14px; font-size: 15px; font-weight: 650; animation: fadeUp 0.25s var(--ease); background: var(--chip); }
 .plate.ok { color: var(--ok); }
@@ -399,18 +372,18 @@ details.disclosure[open] .chev { transform: rotate(90deg); }
 @keyframes sheetIn { from { transform: translateY(100%); } }
 @keyframes panelIn { from { transform: translateX(100%); } }
 @keyframes modalIn { from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); } }
-@keyframes fall { to { transform: translateY(calc(100vh + 48px)); } }
+
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
-  .rain { display: none; }
+
   .mic-btn[data-state="rec"] .pulse { opacity: 0.35; }
 }
 /* «Понижение прозрачности» в iOS: плашки делаем плотными */
 @media (prefers-reduced-transparency: reduce) {
   .glass, .glass-strong { background: rgb(var(--strong-rgb) / 0.94); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.bg-preview.bg-default { background: radial-gradient(120% 70% at 50% 0%, #4a3a33 0%, #2a1d16 55%, #160e09 100%); }
+
 /* под нижней панелью список плавно уходит в тень, чтобы не мешал полю ввода и меню */
 .dock::before {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; top: 34px; z-index: -1; pointer-events: none;
@@ -435,8 +408,8 @@ html[data-theme="dark"] {
   --fab: #78deceef; --on-fab: #133635; --quiet: #83ded6; --surface: #182123; --outside: #111819;
 }
 html { background: var(--outside); }
-.bg:not(.photo) { background: var(--outside); }
-.bg:not(.photo)::after { background: none; }
+
+
 #app {
   --frame: 424px; --dock-h: 82px;
   max-width: var(--frame); padding: 0; min-height: 100vh; min-height: 100dvh;
@@ -446,7 +419,7 @@ html { background: var(--outside); }
   --reveal: clamp(54px, 17%, 71px);
   background: radial-gradient(ellipse at 98% 20%, var(--light-pool), transparent 70%), var(--scene);
 }
-.bg.photo ~ #app[data-screen="home"] { background: color-mix(in srgb, var(--scene) 72%, transparent); }
+
 #app[data-screen="home"]::before {
   content: ''; position: absolute; z-index: 1;
   inset: calc(11px + var(--sat)) calc(var(--reveal) + var(--sar)) calc(12px + var(--sab)) calc(10px + var(--sal));
@@ -467,11 +440,11 @@ html { background: var(--outside); }
 .route-label { flex: 1; }
 .route-count { min-width: 20px; height: 20px; padding: 0 4px; display: grid; place-items: center; border-radius: 999px; background: var(--chip); color: var(--quiet); font-size: 12px; font-weight: 670; }
 .folder-heading { margin: 14px 0 3px 6px; color: var(--text-2); font-size: 12px; font-weight: 560; }
-.day-layer { position: absolute; top: calc(63px + var(--sat)); right: calc(9px + var(--sar)); left: 22%; display: grid; justify-items: end; gap: 9px; color: var(--rear-mark); pointer-events: none; user-select: none; }
-.day-layer p { margin: 0; padding-right: 4px; font-size: 12px; font-weight: 650; }
-.day-layer div { min-height: 53px; width: 100%; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 9px; border: 1px solid var(--pane-edge); border-radius: 14px; background: var(--rear); font-size: 12px; }
-.day-layer time { flex: none; font-variant-numeric: tabular-nums; }
-.day-layer span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+
+
+
+
 .settings-anchor { position: absolute; z-index: 7; top: calc(12px + var(--sat)); right: calc(13px + var(--sar)); }
 .app-gear { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--pane-edge); border-radius: 50%; background: var(--rear); color: var(--quiet); }
 .app-gear svg { width: 20px; height: 20px; }
@@ -552,20 +525,6 @@ html { background: var(--outside); }
 .month-view .month-agenda-head { justify-content: space-between; margin: 0 0 12px; }
 .month-view .month-day { min-height: 44px; }
 .month-view .month-empty { border: 0; border-top: 1px solid var(--pane-edge); border-radius: 0; padding-inline: 0; }
-.voice-review {
-  width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px);
-  padding: clamp(14px, 4vw, 25px); background: var(--surface); color: var(--text);
-  border: 1px solid var(--pane-edge); border-radius: 24px;
-}
-.voice-review::backdrop { background: #291910a0; backdrop-filter: blur(5px); }
-.voice-review h2 { margin: 0 0 14px; font: 1.65rem/1.1 Georgia, serif; }
-.voice-review fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.voice-review .field-row > * { min-width: 0; }
-.voice-transcript, .voice-question { padding: 10px 13px; border-radius: 10px; background: var(--chip); }
-.voice-transcript { margin: 0 0 14px; overflow-wrap: anywhere; }
-.voice-transcript span, #voiceSequence { color: var(--text-2); font-size: .85rem; }
-.voice-transcript p, .voice-question { margin: 3px 0 0; }
-.voice-question { color: var(--warn); }
 @media (min-width: 720px) {
   #app[data-screen="month"] .main-view { padding-inline: 32px; }
   .month-view { grid-template-columns: 1.1fr .9fr; align-items: start; gap: 18px; }
@@ -613,7 +572,7 @@ html { background: var(--outside); }
   overflow:hidden; display:flex; flex-direction:column; padding:0; border:0; border-radius:0; color:var(--text);
   color-scheme:dark;
 }
-#app[data-screen="month"], #app[data-screen="home"], #app[data-screen="detail"], .bg.photo ~ #app[data-screen="home"] {
+#app[data-screen="month"], #app[data-screen="home"], #app[data-screen="detail"] {
   --frame:570px;background:
     radial-gradient(ellipse 100% 42% at 100% 61%,#26b4f2 0%,transparent 83%),
     radial-gradient(ellipse 100% 57% at 0% 53%,#095be6 0%,transparent 80%),
@@ -621,7 +580,6 @@ html { background: var(--outside); }
 }
 #app[data-screen="month"]::before,#app[data-screen="month"]::after,#app[data-screen="home"]::before {display:none}
 #app[data-screen="month"] .settings-anchor {display:none}
-#app .day-layer {display:none}
 #app .main-view,#app[data-screen="home"] .main-view {width:100%; min-height:0; flex:1 1 auto; overflow-y:auto; padding:calc(18px + var(--sat)) max(24px,var(--sar)) calc(105px + var(--sab)) max(24px,var(--sal))}
 #app[data-screen="month"] .main-view {padding:0; overflow:hidden; display:flex; flex-direction:column}
 #app .month-view {height:100%; min-height:0; grid-template-columns:none; display:flex; flex-direction:column; gap:0; padding:0; animation:none}
@@ -686,8 +644,7 @@ html { background: var(--outside); }
 #app .capture-actions {display:none}
 #app .detail-heading {color:white}
 html {background:#07132d}
-.bg:not(.photo) {background:#07132d}
-#rain{display:none}
+
 @media (max-height:750px) {
   #app .month-view > .month-panel:first-child {padding-top:calc(3px + var(--sat))}
   #app .month-day,#app .month-blank {height:clamp(29px,4.4dvh,36px)}
@@ -705,6 +662,19 @@ html {background:#07132d}
 #app .month-count[data-completed=true]{background:#9fdcae}
 #app .month-agenda-panel .chip:not(:last-child)::after{content:' ·';color:#a6bad4}
 
-#voiceReview {color-scheme:dark;--text:#f6f9ff;--text-2:#afc2dd;--surface:#11284d;--chip:#223f65;--edge:#769fcb66;--pane-edge:#95bbec44;--acc:#8fc9ff;--acc-ink:#10244f;--warn:#ffdcad;background:linear-gradient(155deg,#152f58,#091930);color:var(--text)}
-#voiceReview h2{font:680 24px/1.15 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;letter-spacing:-.6px}
-#voiceReview::backdrop{background:#06142bb3}
+
+/* Фиксируем всю оболочку на видимой высоте экрана; прокручивается только содержимое.
+   iOS rubber-band больше не открывает фоновую страницу. */
+html,body {height:100%;min-height:0;overflow:hidden;overscroll-behavior:none;background:#091931}
+body {position:fixed;inset:0;width:100%}
+#app {height:100%;height:100dvh;--nav-bottom:max(6px,calc(var(--sab) - 10px))}
+html[data-platform="ios"][data-mode="standalone"] #app {--nav-bottom:max(7px,calc(var(--sab) - 10px))}
+#app .quick-dock {padding-bottom:var(--nav-bottom)}
+#app .month-view .month-agenda-panel {padding-bottom:calc(76px + var(--nav-bottom))}
+#app .main-view,#app[data-screen="home"] .main-view {padding-bottom:calc(88px + var(--nav-bottom))}
+#app[data-screen="month"] .main-view {padding-bottom:0}
+#app #monthAgenda {overscroll-behavior-y:contain;touch-action:pan-y}
+#app .month-agenda-panel .list {gap:8px;padding:3px 0 5px}
+#app .month-agenda-panel .card,
+#app .month-agenda-panel .card:last-child {border:1px solid #a9caff35;border-radius:15px;padding:9px 10px;background:linear-gradient(160deg,#6089bc14,#6283af07);box-shadow:inset 0 1px 0 #ffffff09;min-height:68px}
+#app .month-agenda-panel .card.done {opacity:.8}

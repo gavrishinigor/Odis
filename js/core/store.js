@@ -1,6 +1,6 @@
 // Состояние приложения: задачи, настройки, автоперенос. Хранилище внедряется (localStorage или заглушка).
 import { addDays, diffDays, isISO, isValidTime, toISO } from './dates.js';
-import { findTask } from './rules.js';
+import { findTask, normalize } from './rules.js';
 import { DEFAULT_GCAL, normalizeGcal } from './gcal.js';
 import { inferFolder, validFolder } from './folders.js';
 
@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS = {
   },
 };
 
-// Оформление: тема, цвет кнопок, стекло плашек, капли дождя. Фото фона хранится отдельно (IndexedDB).
+// Оформление: тема, цвет кнопок, стекло плашек. Старые настройки обоев удаляются при миграции.
 export const ACCENTS = {
   cappuccino: { name: 'Капучино', dark: '#96623f', light: '#7a4f34' },
   espresso: { name: 'Эспрессо', dark: '#5b3826', light: '#4e3022' },
@@ -32,7 +32,7 @@ export const ACCENTS = {
   caramel: { name: 'Карамель', dark: '#c4813f', light: '#9c5f24' },
 };
 export const THEMES = ['auto', 'light', 'dark'];
-export const DEFAULT_LOOK = { theme: 'auto', accent: 'cappuccino', glass: 70, blur: 16, rain: true, hasBg: false };
+export const DEFAULT_LOOK = { theme: 'auto', accent: 'cappuccino', glass: 70, blur: 16 };
 DEFAULT_SETTINGS.look = { ...DEFAULT_LOOK };
 DEFAULT_SETTINGS.gcal = { ...DEFAULT_GCAL };
 
@@ -49,8 +49,8 @@ export function normalizeLook(raw) {
   if (!(l.accent in ACCENTS)) l.accent = DEFAULT_LOOK.accent;
   l.glass = clampNum(l.glass, 20, 95, DEFAULT_LOOK.glass);
   l.blur = clampNum(l.blur, 0, 40, DEFAULT_LOOK.blur);
-  l.rain = Boolean(l.rain);
-  l.hasBg = Boolean(l.hasBg);
+  delete l.rain;
+  delete l.hasBg;
   return l;
 }
 
@@ -304,6 +304,55 @@ export function applyCommands(state, commands, now = new Date()) {
       else if (r.ambiguous) result.ambiguous.push(c.query);
       else result.notFound.push(c.query);
     }
+  }
+  return result;
+}
+
+// Голос сохраняется сразу. Неуверенные предложения не отправляются в Google
+// и не меняют чужие задачи. Только явная локальная команда завершения и точное
+// совпадение полного названия одной существующей записи могут поставить галочку.
+const completionKey = value => normalize(value).toLocaleLowerCase('ru').replace(/[^\p{L}\d]+/gu, ' ').trim();
+
+export function applyVoiceDrafts(state, drafts, selectedDate, now = new Date(), { partial = false } = {}) {
+  const result = { added: [], done: [], drafts: [] };
+  const fallback = isISO(selectedDate) ? selectedDate : toISO(now);
+  const existing = new Set(state.tasks.map(t => t.id));
+  for (const d of drafts) {
+    if (d.type === 'done') {
+      const query = completionKey(d.query);
+      const candidates = state.tasks.filter(t => existing.has(t.id) && t.kind !== 'note' && !t.done && !t.draft
+        && query && completionKey(t.title) === query);
+      if (!partial && d.trustedCompletion && !d.needsReview && candidates.length === 1) {
+        result.done.push(setDone(state, candidates[0].id, true, now));
+        continue;
+      }
+      // Если намерение или запись неоднозначны, сохраняем исходные слова,
+      // но не закрываем ни одну существующую задачу.
+      const text = String(d.segment || d.query || '').trim();
+      if (!text) continue;
+      const task = addTask(state, { kind: 'note', title: text, due: fallback, calendar: false,
+        folder: null, preserveEmptyTime: true, draft: true, source: 'voice' }, now);
+      result.added.push(task); result.drafts.push(task);
+      continue;
+    }
+    if (d.type !== 'add') continue;
+    const uncertain = Boolean(partial || d.draft || d.needsReview || Object.values(d.hints || {}).some(Boolean));
+    const title = String(uncertain ? d.segment || d.title || '' : d.title || '').trim();
+    if (!title) continue;
+    const entryType = ['event', 'reminder'].includes(d.kind) ? d.kind : undefined;
+    // Не теряем длинную сырую фразу, даже если тип ещё неизвестен.
+    const note = d.kind === 'note' || (uncertain && d.via === 'raw') || (uncertain && title.length > 200);
+    const task = addTask(state, {
+      title, kind: note ? 'note' : 'task', entryType,
+      due: isISO(d.due) ? d.due : fallback,
+      time: isValidTime(d.time) ? d.time : null,
+      object: d.object, volume: d.volume,
+      folder: validFolder(d.folder) ? d.folder : null,
+      calendar: uncertain ? false : typeof d.calendar === 'boolean' ? d.calendar : entryType ? true : null,
+      source: 'voice', preserveEmptyTime: true, draft: uncertain,
+    }, now);
+    result.added.push(task);
+    if (uncertain) result.drafts.push(task);
   }
   return result;
 }

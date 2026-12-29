@@ -46,6 +46,11 @@ export class NativeSpeechRecorder {
       this.finalText = final.trim();
       this.interimText = interim.trim();
     };
+    const collected = () => {
+      const pieces = [this.finalText, this.interimText].filter(Boolean);
+      return { text: pieces.join(' '), partial: Boolean(this.interimText) };
+    };
+    this.collected = collected;
     recognition.onerror = (event) => {
       const errors = {
         'not-allowed': 'Нет разрешения на распознавание речи. Разрешите доступ к микрофону и распознаванию речи в настройках браузера.',
@@ -56,9 +61,9 @@ export class NativeSpeechRecorder {
         'language-not-supported': 'Браузер не поддерживает русское распознавание речи.',
         'aborted': 'Запись отменена.',
       };
-      this.finish({ text: this.finalText, error: errors[event.error] || 'Не удалось распознать речь.' });
+      this.finish({ ...collected(), partial: true, error: errors[event.error] || 'Не удалось распознать речь.' });
     };
-    recognition.onend = () => this.finish({ text: this.finalText || this.interimText });
+    recognition.onend = () => this.finish(collected());
     try { recognition.start(); } catch (error) { this.active = false; throw error; }
   }
 
@@ -75,9 +80,9 @@ export class NativeSpeechRecorder {
     if (!this.result && this.active) {
       this.stopTimer = setTimeout(() => {
         try { this.recognition.abort(); } catch { /* уже остановлено */ }
-        this.finish({ text: this.finalText || this.interimText, error: 'Распознавание не ответило вовремя.' });
+        this.finish({ ...this.collected(), partial: true, error: 'Распознавание не ответило вовремя.' });
       }, 3000);
-      try { this.recognition.stop(); } catch { this.finish({ text: this.finalText || this.interimText }); }
+      try { this.recognition.stop(); } catch { this.finish({ ...this.collected(), partial: true }); }
     }
     return this.promise;
   }
