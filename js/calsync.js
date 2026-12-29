@@ -1,4 +1,5 @@
 // Фоновая синхронизация задач с Google Календарём: после изменений, при открытии и возврате в приложение.
+import { nativeVoiceAvailable } from './native-voice.js';
 import { syncAll, calendarApi, pendingCount } from './core/gcal.js';
 import { getToken, prepare, signIn } from './google.js';
 
@@ -17,17 +18,19 @@ const timeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().ti
 export function initCalSync(theApp) {
   app = theApp;
   const g = app.state.settings.gcal;
+  if (nativeVoiceAvailable()) return;
   if (g.enabled && g.clientId) prepare(g.clientId).catch(() => { /* без сети — попробуем позже */ });
   status.authNeeded = g.enabled && !getToken();
 }
 
 export function scheduleSync(delay = 1200) {
-  if (!app?.state.settings.gcal.enabled) return;
+  if (nativeVoiceAvailable() || !app?.state.settings.gcal.enabled) return;
   clearTimeout(timer);
   timer = setTimeout(runSync, delay);
 }
 
 export async function runSync() {
+  if(nativeVoiceAvailable()) return null;
   const g = app?.state.settings.gcal;
   if (!g?.enabled) return null;
   if (running) { again = true; return null; }

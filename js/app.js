@@ -3,6 +3,7 @@ import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
 import { prepareUnifiedRecords } from './core/assistant.js';
 import { Recorder, voiceSupported, micErrorText } from './voice.js';
+import { NativeRecorder, nativeVoiceAvailable, nativeVoice } from './native-voice.js';
 import { localAsrSupported, localTranscribe, prefetchLocalAsr } from './local-asr.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
@@ -474,17 +475,21 @@ $('dockForm').addEventListener('submit', async (e) => {
 
 // После диктовки все предложения записываются одной транзакцией.
 // Сомнения остаются черновиками, а отмена возвращает весь голосовой ввод.
-async function saveVoice(text, { partial = false, source = 'voice' } = {}) {
+async function saveVoice(text, { partial = false, source = 'voice', nativeID = null, referenceDate = null } = {}) {
   busy = true;
   hideSnack();
   status('Разбираю диктовку…', { ms: 0 });
   try {
     const date = captureDate || (app.view === 'month' ? selectedDate : app.today());
-    const proposals = await prepareUnifiedRecords({ text, today: app.today(), selectedDate: date });
+    if (nativeID && app.state.nativeVoiceIds?.includes(nativeID)) return true; // already committed before a restart
+    const proposals = await prepareUnifiedRecords({ text, today: referenceDate || app.today(), selectedDate: date });
     if (!proposals.length) { status('Не удалось разобрать запись. Проверьте текст.', { error: true }); return false; }
     const snap = snapshot();
     let result;
-    if (!commitTasks(next => { result = S.applyUnifiedRecords(next, proposals, date, new Date(), { partial, source }); })) return false;
+    if (!commitTasks(next => {
+      result = S.applyUnifiedRecords(next, proposals, date, new Date(), { partial, source });
+      if (nativeID && (result.added.length || result.done.length)) next.nativeVoiceIds = [...(next.nativeVoiceIds || []), nativeID];
+    })) return false;
     if (result.added.length) {
       // Показываем первую созданную запись, чтобы результат был сразу виден.
       selectedDate = result.added[0].due;
@@ -509,7 +514,8 @@ async function saveVoice(text, { partial = false, source = 'voice' } = {}) {
   } finally { busy = false; }
 }
 
-const recorder = new Recorder({ onEnd: () => {
+const native = nativeVoiceAvailable();
+const recorder = native ? new NativeRecorder() : new Recorder({ onEnd: () => {
   if (mic.dataset.state === 'rec') void finishRecording();
 } });
 let captureDate = null;
@@ -521,14 +527,14 @@ const pendingCaptures = []; // raw audio/text stays in memory until saved or the
 
 function showPendingCapture(reason = '') {
   if (!pendingCaptures.length) return;
-  status((reason ? reason + ' ' : '') + 'Аудиозапись сохранена на устройстве до закрытия приложения. ' +
+  status((reason ? reason + ' ' : '') + (native ? 'Аудиозапись сохранена на устройстве. ' : 'Аудиозапись сохранена на устройстве до закрытия приложения. ') +
     (pendingCaptures.length > 1 ? 'Записей: ' + pendingCaptures.length + '. ' : ''), { error: true, ms: 0 });
   const retry = h('button.snack-btn', { type: 'button', onclick: () => void retryCapture() }, 'Повторить');
   $('dockStatus').append(retry);
 }
 
 function holdCapture(entry, reason) {
-  pendingCaptures.push(entry);
+  if (!entry.recordingId || !pendingCaptures.some(item => item.recordingId === entry.recordingId)) pendingCaptures.push(entry);
   $('dock').dataset.pendingCapture = 'true';
   showPendingCapture(reason);
 }
@@ -540,8 +546,15 @@ async function retryCapture() {
   captureDate = entry.date;
   status('Повторно обрабатываю запись…', { ms: 0 });
   try {
-    if (!entry.text) entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
-    if (await saveVoice(entry.text, { partial: entry.partial })) {
+    if (!entry.text) {
+      if (entry.recordingId) {
+        const result = await nativeVoice('retry', {recordingId:entry.recordingId});
+        entry.text=result.text;
+        if(!entry.text) throw new Error(result.error || 'Речь не распознана.');
+      } else entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
+    }
+    if (await saveVoice(entry.text, { partial: entry.partial, nativeID:entry.recordingId, referenceDate:entry.today })) {
+      if(entry.recordingId) await nativeVoice('ack',{recordingId:entry.recordingId}).catch(()=>{});
       pendingCaptures.shift();
       $('dock').dataset.pendingCapture = String(Boolean(pendingCaptures.length));
       if (pendingCaptures.length) showPendingCapture();
@@ -577,7 +590,7 @@ mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
-  if (!voiceSupported() || !localAsrSupported()) {
+  if (!native && (!voiceSupported() || !localAsrSupported())) {
     status('Для локальной диктовки нужен современный Safari или Chrome с доступом к микрофону. Ручной ввод: «+» в плане дня.', { error: true, ms: 10000 });
     return;
   }
@@ -588,9 +601,9 @@ mic.addEventListener('click', async () => {
   try {
     // Запись аудио не зависит от Siri, браузерной службы речи или API-ключей.
     // Распознавание начинается только после явного завершения записи.
-    await recorder.start();
-    // Warm the local decoder while the user speaks; never delay microphone capture.
-    void prefetchLocalAsr().catch(()=>{});
+    await recorder.start(captureDate, app.today());
+    // Web only: warm the model while the user speaks. Native uses Apple Speech.
+    if (!native) void prefetchLocalAsr().catch(()=>{});
   } catch (e) {
     recorder.cancel();
     captureDate = null;
@@ -625,11 +638,18 @@ async function finishRecording() {
   let terminalMessage = '';
   try {
     const rec = await recorder.stop();
-    if (!rec || !rec.blob.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
-    entry = { blob: rec.blob, partial: Boolean(rec.partial), date: captureDate };
-    terminalMessage = rec.error || '';
-    entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
-    if (await saveVoice(entry.text, { partial: entry.partial })) {
+    if (native) {
+      if (!rec?.recordingId) throw new Error('Нет звука — проверьте микрофон');
+      entry = {...rec, date: rec.date || captureDate};
+      if(!entry.text) { holdCapture(entry, rec.error || 'Речь не распознана.'); entry = null; return; }
+    } else {
+      if (!rec || !rec.blob?.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
+      entry = { blob: rec.blob, partial: Boolean(rec.partial), date: captureDate };
+      terminalMessage = rec.error || '';
+      entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
+    }
+    if (await saveVoice(entry.text, { partial: entry.partial, nativeID:entry.recordingId, referenceDate:entry.today })) {
+      if(entry.recordingId) await nativeVoice('ack',{recordingId:entry.recordingId}).catch(()=>{});
       entry = null;
       setMic('idle');
       showCapture(false);
@@ -640,7 +660,7 @@ async function finishRecording() {
     }
   } catch (e) {
     recorder.cancel();
-    if (entry?.blob || entry?.text) {
+    if (entry?.blob || entry?.text || entry?.recordingId) {
       holdCapture(entry, e.message);
       entry = null;
     } else status(e.message + '. Попробуйте снова.', { error: true, ms: 9000 });
@@ -678,7 +698,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- служебное ----------
 function isStandalone() {
-  return window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  return native || window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 }
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkDay(); scheduleSync(300); } });
@@ -703,7 +723,7 @@ function syncVisibleViewport() {
   const root = document.documentElement;
   const editing = Boolean(document.activeElement?.matches('input,textarea,[contenteditable="true"]'));
   const frame = viewportFrame({
-    platform:root.dataset.platform, mode:root.dataset.mode,
+    platform:root.dataset.platform, mode:native?'native':root.dataset.mode,
     visibleHeight:vv?.height || window.innerHeight, visibleOffset:vv?.offsetTop || 0,
     innerHeight:window.innerHeight, screenWidth:screen.width, screenHeight:screen.height,
     portrait:matchMedia('(orientation: portrait)').matches, editing
@@ -769,6 +789,15 @@ async function boot() {
   applyLook(app.state.settings.look);
   initCalSync(app);
   checkDay();
+  if(native) {
+    try {
+      const pending=await nativeVoice('pending');
+      for(const item of pending || []) {
+        if(app.state.nativeVoiceIds?.includes(item.recordingId)) await nativeVoice('ack',{recordingId:item.recordingId}).catch(()=>{});
+        else holdCapture(item, item.error || 'Незавершённая диктовка.');
+      }
+    } catch(error) { status('Не удалось открыть очередь диктовок: '+error.message,{error:true,ms:8000}); }
+  }
   runSync().catch(() => { /* ошибки покажет статус */ });
   if (storage.volatile) status('Хранилище недоступно (приватный режим?) — записи не сохранятся', { error: true, ms: 8000 });
   try {

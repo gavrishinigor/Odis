@@ -9,3 +9,8 @@ CLAUDE.md
 _draft-chat/
 # резервные копии задач
 odis-*.json
+
+# Локальная сборка iOS
+**/xcuserdata/
+**/DerivedData/
+**/*.xcuserstate

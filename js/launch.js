@@ -1,7 +1,7 @@
 // На обновлении нельзя смешивать новый HTML со старыми модулями из кэша 0.3.
 const workers = navigator.serviceWorker;
 const version = document.querySelector('meta[name="odis-version"]').content;
-const dev = ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('sw');
+const dev = Boolean(globalThis.webkit?.messageHandlers?.odisSpeech) || ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('sw');
 
 function isCurrent(controller, expected = version) {
   if (!controller) return Promise.resolve(false);

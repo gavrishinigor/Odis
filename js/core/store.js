@@ -60,7 +60,7 @@ const OLD_URLS = ['https://openai.api.proxyapi.ru/v1'];
 const OLD_DEFAULT_MODELS = ['openai/gpt-5-mini'];
 
 export function emptyState() {
-  return { v: 1, tasks: [], settings: structuredClone(DEFAULT_SETTINGS), lastDay: null, calDeletes: [] };
+  return { v: 1, tasks: [], settings: structuredClone(DEFAULT_SETTINGS), lastDay: null, calDeletes: [], nativeVoiceIds: [] };
 }
 
 let counter = 0;
@@ -76,6 +76,7 @@ export function migrate(raw, today = toISO(new Date())) {
   const base = emptyState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   Object.assign(base, raw, { v: 1 });
+  base.nativeVoiceIds = Array.isArray(raw.nativeVoiceIds) ? [...new Set(raw.nativeVoiceIds.filter(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)))] : [];
   const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
   let assignedToday = false;
   base.tasks = tasks

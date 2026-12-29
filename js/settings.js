@@ -3,6 +3,7 @@ import * as S from './core/store.js';
 import { ACCENTS } from './core/store.js';
 import { h, ICONS, confirmBox, snackbar } from './ui.js';
 import { APP_VERSION } from './version.js';
+import { nativeVoiceAvailable, nativeVoice } from './native-voice.js';
 import { localAsrSupported, prefetchLocalAsr } from './local-asr.js';
 import { applyLook } from './theme.js';
 import { looksLikeClientId, REMIND_OPTIONS, ALLDAY_OPTIONS } from './core/gcal.js';
@@ -68,16 +69,16 @@ function mainPage() {
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'gcal'; draw(); } },
         h('span.grow', {}, 'Google Календарь', h('span.sub', {}, 'Записи — событиями с напоминанием на iPhone')),
-        h('span.val', {}, ctx.state.settings.gcal.enabled ? 'Вкл' : 'Выкл'),
+        h('span.val', {}, nativeVoiceAvailable() ? 'Веб' : ctx.state.settings.gcal.enabled ? 'Вкл' : 'Выкл'),
         h('span', { html: ICONS.chev }))),
 
     h('h3.sect-title', {}, 'Помощник'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'dictation'; draw(); } },
-        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, 'Vosk · русский язык · без API')),
+        h('span.grow', {}, 'Локальная диктовка', h('span.sub', {}, nativeVoiceAvailable() ? 'Apple · русский язык · без API' : 'Vosk · русский язык · без API')),
         h('span.val', {}, 'На устройстве'),
         h('span', { html: ICONS.chev }))),
-    h('p.note', {}, 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
+    h('p.note', {}, nativeVoiceAvailable() ? 'Распознавание Apple на самом iPhone. Голос не отправляется сервисам.' : 'Модель скачивается один раз с адреса ODIS. Голос и текст не отправляются сервисам распознавания.'),
 
     h('h3.sect-title', {}, 'Резервная копия'),
     h('div.group.glass', {},
@@ -98,7 +99,7 @@ function mainPage() {
 }
 
 function storageBlock() {
-  const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const standalone = nativeVoiceAvailable() || window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const line = h('p.help', {}, standalone ? 'ODIS открыт с экрана «Домой».' : 'ODIS открыт в браузере. Добавьте на экран «Домой» (Поделиться → На экран «Домой»): iOS может очищать данные сайтов, которых нет на экране «Домой».');
   const persisted = h('p.help', {}, 'Проверяю защиту данных…');
   (async () => {
@@ -113,6 +114,10 @@ function storageBlock() {
 async function exportCopy() {
   const text = S.exportBackup(ctx.state);
   const name = `odis-${ctx.today()}.json`;
+  if(nativeVoiceAvailable()) {
+    try { await nativeVoice('exportBackup',{text,name}); } catch(error){ snackbar('Не удалось сохранить копию: '+error.message); }
+    return;
+  }
   const file = new File([text], name, { type: 'application/json' });
   try {
     if (navigator.canShare?.({ files: [file] })) {
@@ -161,6 +166,17 @@ function importCopy() {
 
 // ---------- Локальная диктовка ----------
 function dictationPage() {
+  if(nativeVoiceAvailable()) {
+    const indicator=h('p.help',{role:'status'},'Нативная модель Apple. Исходная запись остаётся на устройстве, пока не сохранена в календаре.');
+    const button=h('button.btn.primary',{type:'button'},'Подготовить русскую диктовку');
+    button.onclick=async()=>{
+      button.disabled=true; indicator.textContent='Проверяю языковой пакет Apple…';
+      try { await nativeVoice('prepare'); indicator.textContent='Русская локальная диктовка готова.'; }
+      catch(error){indicator.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+    return [h('h3.sect-title',{},'Apple Speech'),h('div.group.glass',{},h('div.block',{},indicator,button))];
+  }
   const indicator=h('p.help',{role:'status'},'Для первого запуска потребуется около 52 МБ. После загрузки распознавание работает без Интернета (пока файлы модели сохранены на устройстве).');
   const button=h('button.btn.primary',{type:'button'},'Подготовить модель');
   button.disabled=!localAsrSupported();
@@ -233,6 +249,7 @@ function switchEl(checked, onChange) {
 onCalChange(() => { if (page === 'gcal' && !$('settings').hidden) draw(); });
 
 function gcalPage() {
+  if(nativeVoiceAvailable()) return [h('div.group.glass',{},h('div.block',{},h('p.help',{},'Google Календарь доступен в веб-версии. В нативной тестовой сборке записи сохраняются локально; настройки копии не изменяются.')))];
   const g = ctx.state.settings.gcal;
   const out = [];
   const st = calStatus();
