@@ -73,6 +73,8 @@ test('единый экран без старых обоев: безопасна
   assert.doesNotMatch(html, /id="(?:bg|rain|dayLayer)"/);
   assert.doesNotMatch(read('js/app.js'), /loadBg|applyBg/);
   assert.match(css, /--nav-bottom:max\(6px,calc\(var\(--sab\) - 10px\)\)/);
+  assert.match(css, /top:var\(--odis-visible-bottom,100dvh\)/);
+  assert.match(read('js/app.js'), /vv\?\.offsetTop/);
   assert.match(css, /#app #monthAgenda[^}]*overflow-y:auto/);
   assert.match(css, /html,body[^}]*overscroll-behavior:none/);
   assert.match(css, /month-agenda-panel \.card:last-child[^}]*border:1px solid/);

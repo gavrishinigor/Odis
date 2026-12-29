@@ -707,7 +707,20 @@ function syncDeviceLayout() {
   root.dataset.mode = isStandalone() ? 'standalone' : 'browser';
 }
 syncDeviceLayout();
-matchMedia('(display-mode: standalone)').addEventListener?.('change', syncDeviceLayout);
+function syncVisibleViewport() {
+  const vv = window.visualViewport;
+  const height = vv?.height || window.innerHeight;
+  const bottom = (vv?.offsetTop || 0) + height;
+  const root = document.documentElement;
+  root.style.setProperty('--odis-visible-height', `${height}px`);
+  root.style.setProperty('--odis-visible-bottom', `${bottom}px`);
+}
+syncVisibleViewport();
+window.addEventListener('resize', syncVisibleViewport, { passive: true });
+window.visualViewport?.addEventListener('resize', syncVisibleViewport, { passive: true });
+window.visualViewport?.addEventListener('scroll', syncVisibleViewport, { passive: true });
+window.addEventListener('pageshow', syncVisibleViewport, { passive: true });
+matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); syncVisibleViewport(); });
 
 // Retire only the obsolete imported wallpaper; never clear localStorage, task data or API keys.
 function removeLegacyWallpaper() {

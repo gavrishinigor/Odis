@@ -1,6 +1,6 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.7.1'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.7.2'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
 const SHELL = [
   './',
