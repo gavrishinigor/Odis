@@ -1,4 +1,4 @@
-# Offline ASR — ODIS 1.0.2
+# Offline ASR — ODIS 1.0.3
 
 The browser uses Sherpa-ONNX WebAssembly (2.0.4), GigaAM-v4 Russian E2E CTC
 (INT8; 240292341 bytes, Sber GigaAM, MIT, ONNX conversion Altushkins pinned

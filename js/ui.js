@@ -135,9 +135,10 @@ export const plural = (n, one, few, many) => {
 // One visual frame for the app and all overlays. Never treat a moving
 // keyboard as a second bottom inset; keep the keyboard state until the
 // viewport has recovered, even after blur. The iPhone Home Screen mode
-// can report a shorter visual viewport than the physical display. Never
-// expand interactive content into the unpaintable native area.
-export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false,restingHeight=0,wasKeyboard=false}) {
+// can report a shorter visual viewport than the physical display. On the
+// idle calendar restore the original 0.7.5–0.8.3 full-screen geometry.
+// Editors always use the measured visible area.
+export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false,restingHeight=0,wasKeyboard=false,allowFullFrame=true}) {
   const phone = platform === 'ios' && mode === 'standalone' && Math.min(screenWidth,screenHeight) <= 600;
   const physical = phone ? (portrait ? Math.max(screenWidth,screenHeight) : Math.min(screenWidth,screenHeight)) : 0;
   const visible = Math.max(1, visibleHeight || innerHeight || 1);
@@ -145,6 +146,12 @@ export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,inner
   const baseline = Math.max(restingHeight || 0, innerHeight || 0, physical, visible);
   const keyboard = (editing || wasKeyboard) && baseline - visible > (wasKeyboard ? 75 : 110);
   if (keyboard) return {height:visible,top,bottom:top+visible,keyboard};
+  // Replicate the pre-1.0 iPhone layout at rest, including a positive
+  // viewport offset. Do not enlarge a frame while the editor is open.
+  const originBottom = visible + top;
+  const full = Math.max(originBottom, innerHeight || 0, physical);
+  if (phone && allowFullFrame && !editing && full - originBottom <= 110)
+    return {height:full,top:0,bottom:full,keyboard:false};
   // The two WebKit viewport measurements can disagree after a keyboard
   // dismissal. In Home Screen mode choose their common usable extent.
   const available = phone && innerHeight > 0 ? Math.min(visible, innerHeight) : visible;

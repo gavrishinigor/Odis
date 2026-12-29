@@ -679,6 +679,22 @@ html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app:i
   background:linear-gradient(to top,#091931,transparent 100px),radial-gradient(ellipse at 95% 72%,#195b9a 0%,transparent 65%),linear-gradient(165deg,#091631,#102d55 54%,#091931);
 }
 #app .quick-dock {position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;padding-bottom:var(--nav-bottom)}
+/* Restore the complete 0.7.5–0.8.3 Home Screen frame, including the root,
+   body and app heights (1.0 changed all three). Keep 1.0 keyboard geometry
+   separate: the editors must remain limited to the actual visible region. */
+html[data-platform="ios"][data-mode="standalone"][data-full-frame="true"],
+html[data-platform="ios"][data-mode="standalone"][data-full-frame="true"] body {
+  height:var(--odis-visible-height,100dvh);min-height:0;
+}
+html[data-platform="ios"][data-mode="standalone"][data-full-frame="true"] body {
+  position:fixed;inset:0;width:100%;
+}
+html[data-platform="ios"][data-mode="standalone"][data-full-frame="true"] #app {
+  height:var(--odis-visible-height,100dvh);--nav-bottom:20px;
+}
+html[data-platform="ios"][data-mode="standalone"][data-full-frame="true"] #app .quick-dock {
+  position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;
+}
 #app .month-view .month-agenda-panel {padding-bottom:var(--dock-space)}
 #app .main-view,#app[data-screen="home"] .main-view {padding-bottom:calc(var(--dock-space) + 12px)}
 #app[data-screen="month"] .main-view {padding-bottom:0}

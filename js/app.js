@@ -720,6 +720,7 @@ function syncDeviceLayout() {
 }
 syncDeviceLayout();
 let restingHeight = 0, keyboardOpen = false, lastOrientation = '';
+let fullFrameRejected = false, fullFrameProbe = null;
 let viewportTick = 0;
 function syncVisibleViewport() {
   if (viewportTick) return;
@@ -731,13 +732,15 @@ function measureViewport() {
   const root = document.documentElement;
   const portrait = screen.orientation?.type?.startsWith('portrait') ?? (screen.height >= screen.width);
   const orientation = portrait ? 'portrait' : 'landscape';
-  if (orientation !== lastOrientation) { restingHeight = 0; keyboardOpen = false; lastOrientation = orientation; }
+  if (orientation !== lastOrientation) { restingHeight = 0; keyboardOpen = false; fullFrameRejected = false; lastOrientation = orientation; }
   const editing = isTextEditor(document.activeElement);
+  const overlayOpen = !$('sheet').hidden || !$('settings').hidden || !$('modal').hidden || !$('captureMenu').hidden;
+  const allowFullFrame = !overlayOpen && !fullFrameRejected;
   const frame = viewportFrame({
     platform:root.dataset.platform, mode:root.dataset.mode,
     visibleHeight:vv?.height || window.innerHeight, visibleOffset:vv?.offsetTop || 0,
     innerHeight:window.innerHeight, screenWidth:screen.width, screenHeight:screen.height,
-    portrait, editing, restingHeight, wasKeyboard:keyboardOpen,
+    portrait, editing, restingHeight, wasKeyboard:keyboardOpen, allowFullFrame,
   });
   keyboardOpen = frame.keyboard;
   if (!keyboardOpen && !editing) restingHeight = frame.height;
@@ -748,6 +751,25 @@ function measureViewport() {
   const nativeGap = root.dataset.platform === 'ios' && root.dataset.mode === 'standalone' &&
     !keyboardOpen && physicalHeight - frame.bottom > 35;
   root.dataset.nativeGap = String(nativeGap);
+  root.dataset.fullFrame = String(root.dataset.platform === 'ios' && root.dataset.mode === 'standalone' &&
+    allowFullFrame && !editing && !keyboardOpen);
+  // Validate the actual hit target when old fullscreen geometry reaches
+  // beyond WebKit's measured area. If the whole bar isn't reachable, revert
+  // to the safe measured frame rather than leaving half the controls hidden.
+  clearTimeout(fullFrameProbe);
+  if (root.dataset.fullFrame === 'true' && frame.bottom > (vv?.height || innerHeight) + 20) {
+    fullFrameProbe = setTimeout(() => {
+      if (document.visibilityState !== 'visible' || root.dataset.fullFrame !== 'true') return;
+      const bar = document.querySelector('.odis-nav'), bounds = bar?.getBoundingClientRect();
+      if (!bounds?.height) return;
+      const hit = document.elementFromPoint(bounds.left + bounds.width/2, bounds.bottom - 2);
+      if (!hit?.closest('.odis-nav')) {
+        root.dataset.fullFrameResult = 'limited';
+        fullFrameRejected = true;
+        syncVisibleViewport();
+      } else root.dataset.fullFrameResult = 'full';
+    }, 160);
+  }
   root.style.setProperty('--odis-visible-height', `${Math.round(frame.height)}px`);
   root.style.setProperty('--odis-visible-top', `${Math.round(frame.top)}px`);
   root.style.setProperty('--odis-visible-bottom', `${Math.round(frame.bottom)}px`);
@@ -777,6 +799,10 @@ window.addEventListener('pageshow', settleViewport, { passive: true });
 document.addEventListener('focusin', settleViewport);
 document.addEventListener('focusout', settleViewport);
 matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); settleViewport(); });
+// Opening or closing an overlay can change the framing without a focus event.
+const frameObserver = new MutationObserver(syncVisibleViewport);
+for (const id of ['sheet','settings','modal','captureMenu'])
+  frameObserver.observe($(id),{attributes:true,attributeFilter:['hidden']});
 new ResizeObserver(() => {
   $('app').style.setProperty('--dock-space', `${Math.ceil(dock.getBoundingClientRect().height)}px`);
 }).observe(dock);

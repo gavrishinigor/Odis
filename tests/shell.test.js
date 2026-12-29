@@ -90,10 +90,11 @@ test('один тип записей, один обработчик голосо
   assert.doesNotMatch(app, /handleText\(/);
 });
 
-test('iPhone standalone never places controls outside the visible web viewport', async () => {
+test('iPhone standalone restores original full frame outside editors', async () => {
   const {viewportFrame}=await import('../js/ui.js');
   const values={platform:'ios',mode:'standalone',visibleHeight:785,visibleOffset:0,innerHeight:785,screenWidth:390,screenHeight:844,portrait:true};
-  assert.deepEqual(viewportFrame(values),{height:785,top:0,bottom:785,keyboard:false});
+  assert.deepEqual(viewportFrame(values),{height:844,top:0,bottom:844,keyboard:false});
+  assert.deepEqual(viewportFrame({...values,allowFullFrame:false}),{height:785,top:0,bottom:785,keyboard:false});
   assert.deepEqual(viewportFrame({...values,mode:'browser'}),{height:785,top:0,bottom:785,keyboard:false});
   assert.deepEqual(viewportFrame({...values,visibleHeight:455,editing:true}),{height:455,top:0,bottom:455,keyboard:true});
   assert.match(read('css/app.css'), /#app \.quick-dock \{\s*position:absolute;top:auto;bottom:0/);
@@ -133,7 +134,7 @@ test('keyboard frame stays stable through blur, offset, and delayed dismissal',a
   const v={platform:'ios',mode:'standalone',visibleHeight:410,visibleOffset:76,innerHeight:785,screenWidth:390,screenHeight:844,restingHeight:844,editing:true};
   assert.deepEqual(viewportFrame(v),{height:410,top:76,bottom:486,keyboard:true});
   assert.deepEqual(viewportFrame({...v,editing:false,wasKeyboard:true}),{height:410,top:76,bottom:486,keyboard:true});
-  assert.deepEqual(viewportFrame({...v,visibleHeight:785,visibleOffset:0,editing:false,wasKeyboard:true}),{height:785,top:0,bottom:785,keyboard:false});
+  assert.deepEqual(viewportFrame({...v,visibleHeight:785,visibleOffset:0,editing:false,wasKeyboard:true}),{height:844,top:0,bottom:844,keyboard:false});
   assert.deepEqual(viewportFrame({...v,platform:'android',mode:'browser',visibleOffset:0}),{height:410,top:0,bottom:410,keyboard:true});
   assert.deepEqual(viewportFrame({...v,platform:'desktop',mode:'browser',visibleHeight:500,visibleOffset:0,innerHeight:500,restingHeight:500}),{height:500,top:0,bottom:500,keyboard:false});
 });
@@ -149,15 +150,19 @@ test('manual editor has independent scrolling, reachable buttons, and one frame 
   assert.match(read('js/launch.js'),/captureMenu/);
 });
 
-test('iOS native clipping: screen 844, web viewport 785; navbar must be inside 785',async()=>{
+test('iOS old root geometry at rest, editor measured frame',async()=>{
   const {viewportFrame}=await import('../js/ui.js');
   const v={platform:'ios',mode:'standalone',visibleHeight:785,visibleOffset:0,innerHeight:785,screenWidth:390,screenHeight:844,portrait:true};
-  const f=viewportFrame(v);
+  const f=viewportFrame({...v,allowFullFrame:false});
   assert.equal(f.bottom,785);
   assert.equal(f.height,785);
   assert.equal(viewportFrame({...v,visibleHeight:844,innerHeight:844}).bottom,844);
-  assert.equal(viewportFrame({...v,visibleHeight:844}).bottom,785);
-  assert.equal(viewportFrame({...v,innerHeight:844}).bottom,785);
+  assert.equal(viewportFrame({...v,visibleHeight:844,allowFullFrame:false}).bottom,785);
+  assert.equal(viewportFrame({...v,innerHeight:844,allowFullFrame:false}).bottom,785);
+  assert.equal(viewportFrame(v).bottom,844);
+  assert.match(read('css/app.css'),/data-full-frame="true"[^}]+height:var\(--odis-visible-height/);
+  assert.match(read('js/app.js'),/document\.elementFromPoint/);
+  assert.match(read('js/app.js'),/fullFrameRejected = true/);
   assert.match(read('css/app.css'),/data-native-gap="true"[^}]+--nav-bottom:max\(6px/);
   assert.match(read('css/app.css'),/html\[data-platform="ios"\]\s*\{height:var\(--odis-visible-bottom/);
 });
