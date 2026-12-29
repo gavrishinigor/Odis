@@ -4,7 +4,7 @@ import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from '
 import { prepareUnifiedRecords } from './core/assistant.js';
 import { brainReady } from './core/brain.js';
 import { Recorder, NativeSpeechRecorder, nativeSpeechSupported, transcribe, voiceSupported, micErrorText } from './voice.js';
-import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame } from './ui.js';
+import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
 import { applyLook } from './theme.js';
@@ -509,18 +509,61 @@ async function saveVoice(text, { partial = false, source = 'voice' } = {}) {
   } finally { busy = false; }
 }
 
-const recorder = new Recorder();
+const recorder = new Recorder({ onEnd: () => {
+  if (captureMethod === 'proxy' && mic.dataset.state === 'rec') void finishRecording();
+} });
 let speech = null;
 let captureMethod = null;
 let captureDate = null;
 let recTick = null;
 let recLimit = null;
-const MAX_REC_MS = 120000;
+// Safety limit only; silence pauses in Safari never end the user's recording.
+const MAX_REC_MS = 600000;
+const pendingCaptures = []; // raw audio/text stays in memory until saved or the page closes
+
+function showPendingCapture(reason = '') {
+  if (!pendingCaptures.length) return;
+  status((reason ? reason + ' ' : '') + 'Неотправленная запись сохранена до закрытия приложения. ' +
+    (pendingCaptures.length > 1 ? 'Записей: ' + pendingCaptures.length + '. ' : ''), { error: true, ms: 0 });
+  const retry = h('button.snack-btn', { type: 'button', onclick: () => void retryCapture() }, 'Повторить');
+  $('dockStatus').append(retry);
+}
+
+function holdCapture(entry, reason) {
+  pendingCaptures.push(entry);
+  $('dock').dataset.pendingCapture = 'true';
+  showPendingCapture(reason);
+}
+
+async function retryCapture() {
+  if (busy || openingMic || mic.dataset.state !== 'idle' || !pendingCaptures.length) return;
+  const entry = pendingCaptures[0];
+  if (entry.blob && !entry.text && !brainReady(app.state.settings, app.secrets).ok) {
+    showPendingCapture('Проверьте явное согласие и настройки «Мозг (ИИ)».');
+    return;
+  }
+  setMic('busy');
+  captureDate = entry.date;
+  status('Повторно обрабатываю запись…', { ms: 0 });
+  try {
+    if (!entry.text) entry.text = await transcribe({ blob: entry.blob, settings: app.state.settings, secrets: app.secrets });
+    if (await saveVoice(entry.text, { partial: entry.partial })) {
+      pendingCaptures.shift();
+      $('dock').dataset.pendingCapture = String(Boolean(pendingCaptures.length));
+      if (pendingCaptures.length) showPendingCapture();
+    } else showPendingCapture('Не удалось сохранить.');
+  } catch(error) {
+    showPendingCapture(error.message);
+  } finally {
+    captureDate = null;
+    setMic('idle');
+  }
+}
 
 function setMic(state) {
   mic.dataset.state = state;
-  mic.disabled = state === 'busy';
-  const label = state === 'rec' ? 'Закончить запись' : state === 'busy' ? 'Обрабатываю…' : 'Надиктовать';
+  mic.disabled = state === 'busy' || state === 'opening';
+  const label = state === 'rec' ? 'Закончить запись' : state === 'busy' ? 'Обрабатываю…' : state === 'opening' ? 'Включаю микрофон…' : 'Надиктовать';
   mic.setAttribute('aria-label', label);
   $('monthVoice').textContent = label;
   $('monthVoice').disabled = mic.disabled;
@@ -536,23 +579,33 @@ mic.addEventListener('click', async () => {
     return;
   }
   openingMic = true;
+  setMic('opening'); // block service-worker reload and accidental stop during permission prompt
+  status('Включаю микрофон…', {ms:0});
   captureDate = app.view === 'month' ? selectedDate : app.today();
-  // Если пользователь уже настроил и разрешил расшифровку через провайдера,
-  // используем её; иначе — распознавание речи самим браузером.
+  function startNative() {
+    captureMethod = 'native';
+    speech = new NativeSpeechRecorder({ onEnd: () => {
+      if (mic.dataset.state === 'rec') void finishRecording();
+    } });
+    speech.start(); // synchronously in the original click when possible
+  }
+  // Configured and explicitly consented audio transcription is preferred.
   try {
     if (ready.ok && voiceSupported()) {
       captureMethod = 'proxy';
-      await recorder.start();
-    } else {
-      captureMethod = 'native';
-      speech = new NativeSpeechRecorder({ onEnd: () => {
-        if (mic.dataset.state === 'rec') void finishRecording();
-      } });
-      speech.start(); // синхронно в обработчике нажатия для iOS
-    }
+      try { await recorder.start(); }
+      catch(error) {
+        recorder.cancel();
+        if (!nativeSpeechSupported()) throw error;
+        startNative(); // if MediaRecorder is unavailable, try browser speech
+      }
+    } else startNative();
   } catch (e) {
     recorder.cancel();
+    speech = null;
     captureMethod = null;
+    captureDate = null;
+    setMic('idle');
     status(micErrorText(e) + '. Проверьте разрешение микрофона в браузере.', { error: true, ms: 8000 });
     return;
   } finally {
@@ -569,6 +622,7 @@ mic.addEventListener('click', async () => {
   tick();
   recTick = setInterval(tick, 500);
   recLimit = setTimeout(finishRecording, MAX_REC_MS);
+  if (captureMethod === 'native' && speech?.result || captureMethod === 'proxy' && recorder.result) void finishRecording();
 });
 $('monthVoice').addEventListener('click', () => { showCapture(true); mic.click(); });
 
@@ -578,43 +632,46 @@ async function finishRecording() {
   if (mic.dataset.state !== 'rec') return;
   setMic('busy');
   status('Расшифровываю…', { ms: 0 });
+  let entry = null;
+  let terminalMessage = '';
   try {
-    let text;
-    let partial = false;
     if (captureMethod === 'native') {
       const result = await speech.stop();
+      if (result.cancelled) { status('Запись отменена пользователем.'); return; }
       if (result.error && !result.text) throw new Error(result.error);
-      text = result.text;
-      partial = Boolean(result.error || result.partial);
-      if (!text) throw new Error('Ничего не расслышал — попробуйте ещё раз');
+      if (!result.text) throw new Error('Ничего не расслышал — попробуйте ещё раз');
+      entry = { text: result.text, partial: Boolean(result.error || result.partial), date: captureDate };
+      terminalMessage = result.error || '';
     } else {
       const rec = await recorder.stop();
-      if (!rec || rec.ms < 700 || !rec.blob.size) {
-        status('Слишком коротко — нажмите и говорите', { error: true });
-        return;
-      }
-      text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
+      if (!rec || !rec.blob.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
+      // Даже короткая или прерванная запись может содержать полезные слова.
+      entry = { blob: rec.blob, partial: Boolean(rec.partial), date: captureDate };
+      terminalMessage = rec.error || '';
+      if (!brainReady(app.state.settings, app.secrets).ok) throw new Error('Проверьте согласие и настройки «Мозг (ИИ)».');
+      entry.text = await transcribe({ blob: entry.blob, settings: app.state.settings, secrets: app.secrets });
     }
-    if (await saveVoice(text, { partial })) {
+    if (await saveVoice(entry.text, { partial: entry.partial })) {
+      entry = null;
       setMic('idle');
       showCapture(false);
+      if (terminalMessage) status(terminalMessage + ' Распознанный текст сохранён.', { error: true, ms: 7000 });
     } else {
-      // Сохраняем расшифрованный текст, но клавиатуру не открываем автоматически.
-      voiceFromKeyboard = true;
-      input.value = [input.value.trim(), text].filter(Boolean).join('. ');
-      input.dispatchEvent(new Event('input'));
-      showCapture(true);
-      $('dockForm').hidden = false;
-      $('captureWrite').setAttribute('aria-expanded', 'true');
+      holdCapture(entry, 'Не удалось сохранить текст.');
+      entry = null;
     }
   } catch (e) {
     recorder.cancel();
-    status(e.message + '. Попробуйте снова или используйте «+» в плане дня.', { error: true, ms: 9000 });
+    if (entry?.blob || entry?.text) {
+      holdCapture(entry, e.message);
+      entry = null;
+    } else status(e.message + '. Попробуйте снова.', { error: true, ms: 9000 });
   } finally {
     captureMethod = null;
     captureDate = null;
     speech = null;
     setMic('idle');
+    if (pendingCaptures.length && !$('dockStatus').querySelector('button')) showPendingCapture();
   }
 }
 
@@ -665,6 +722,8 @@ function syncDeviceLayout() {
 syncDeviceLayout();
 function syncVisibleViewport() {
   const vv = window.visualViewport;
+  // Zoom changes the visibleViewport but must not shrink the app or push the dock out.
+  if (vv && vv.scale > 1.025) return;
   const root = document.documentElement;
   const editing = Boolean(document.activeElement?.matches('input,textarea,[contenteditable="true"]'));
   const frame = viewportFrame({
@@ -685,6 +744,33 @@ window.addEventListener('pageshow', syncVisibleViewport, { passive: true });
 document.addEventListener('focusin', syncVisibleViewport);
 document.addEventListener('focusout', () => setTimeout(syncVisibleViewport, 120));
 matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); syncVisibleViewport(); });
+
+// iOS standalone can still trigger smart-zoom after two fast taps on a
+// non-interactive surface. Cancel only the second close single-finger tap;
+// do not interfere with text editing, scrolling or multi-touch.
+let touchStart = null, lastTap = null;
+const editableTouch = target => target instanceof Element &&
+  Boolean(target.closest('input,textarea,select,[contenteditable="true"]'));
+document.addEventListener('touchstart', e => {
+  if (e.touches.length !== 1 || editableTouch(e.target)) { touchStart = null; lastTap = null; return; }
+  const t = e.touches[0];
+  touchStart = {x:t.clientX,y:t.clientY,at:performance.now()};
+}, {passive:true});
+document.addEventListener('touchcancel', () => { touchStart=null; lastTap=null; }, {passive:true});
+document.addEventListener('touchend', e => {
+  const start=touchStart;
+  touchStart=null;
+  if (!start || e.touches.length || e.changedTouches.length !== 1 || editableTouch(e.target)) {lastTap=null;return;}
+  const t=e.changedTouches[0], now=performance.now(), tap={x:t.clientX,y:t.clientY,at:now};
+  if (now-start.at > 450 || Math.hypot(tap.x-start.x,tap.y-start.y) > 12) {lastTap=null;return;}
+  if (closeTap(lastTap,tap)) {
+    if (e.cancelable) e.preventDefault();
+    lastTap=null;
+  } else lastTap=tap;
+}, {passive:false,capture:true});
+document.addEventListener('dblclick', e => {
+  if (!editableTouch(e.target) && e.cancelable) e.preventDefault();
+}, {capture:true});
 
 // Retire only the obsolete imported wallpaper; never clear localStorage, task data or API keys.
 function removeLegacyWallpaper() {

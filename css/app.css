@@ -690,7 +690,7 @@ html[data-platform="ios"][data-mode="standalone"],html[data-platform="ios"][data
   height:var(--odis-visible-height,100dvh);min-height:0;
 }
 html[data-platform="ios"][data-mode="standalone"] #app {
-  height:var(--odis-visible-height,100dvh);--nav-bottom:10px;
+  height:var(--odis-visible-height,100dvh);--nav-bottom:20px;
 }
 html[data-platform="ios"][data-mode="standalone"] #app .quick-dock {
   position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;
@@ -708,3 +708,15 @@ html[data-platform="ios"][data-mode="standalone"] #sheet {position:absolute;bott
   background:#1b3a61;border-color:#82a9d34d;color:#f6f9ff;
 }
 #sheet .btn.primary,#modal .btn.primary {background:#83c5ff;color:#0b2548}
+
+/* Native-feeling iPhone taps: no double-tap page zoom, but intentional
+   pinch zoom and scrolling remain available. */
+html,body,#app,#app:is([data-screen="home"],[data-screen="month"]),.sheet,.panel,.modal,.quick-dock {
+  touch-action:manipulation;
+}
+#app #monthAgenda {touch-action:pan-y pinch-zoom}
+#app input,#app textarea,#app select,.sheet input,.sheet textarea,.sheet select,.panel input,.panel textarea,.panel select {font-size:max(16px,1em)}
+
+#app .mic-btn[data-state="opening"] .mic-ico {opacity:0}
+#app .mic-btn[data-state="opening"] .spin {opacity:1;animation:spin .8s linear infinite}
+#dockStatus .snack-btn {margin-left:7px;color:#b9dfff}

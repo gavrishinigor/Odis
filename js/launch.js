@@ -31,6 +31,7 @@ function idleForUpdate() {
   return document.visibilityState === 'visible' &&
     !document.activeElement?.matches('input,textarea,[contenteditable="true"]') &&
     (document.getElementById('micBtn')?.dataset.state || 'idle') === 'idle' &&
+    document.getElementById('dock')?.dataset.pendingCapture !== 'true' &&
     document.getElementById('sheet')?.hidden !== false &&
     document.getElementById('settings')?.hidden !== false;
 }

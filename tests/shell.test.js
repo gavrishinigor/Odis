@@ -103,3 +103,13 @@ test('PWA rechecks release on resume without changing user storage', () => {
   assert.match(read('js/launch.js'),/odis-check/);
   assert.match(read('sw.js'),/url\.searchParams\.has\('odis-check'\)/);
 });
+
+test('двойной тап не меняет размеры рабочего стола, одиночный и прокрутка сохраняются',async()=>{
+  const {closeTap}=await import('../js/ui.js');
+  assert.equal(closeTap(null,{x:10,y:20,at:100}),false);
+  assert.equal(closeTap({x:10,y:20,at:100},{x:13,y:22,at:320}),true);
+  assert.equal(closeTap({x:10,y:20,at:100},{x:50,y:22,at:320}),false);
+  assert.equal(closeTap({x:10,y:20,at:100},{x:12,y:22,at:500}),false);
+  assert.match(read('js/app.js'),/vv\.scale > 1\.025/);
+  assert.match(read('css/app.css'),/--nav-bottom:20px/);
+});

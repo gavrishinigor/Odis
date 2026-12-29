@@ -144,3 +144,10 @@ export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,inner
   const target = keyboard || full - bottom > 110 ? bottom : full;
   return {height:target,bottom:target};
 }
+
+// Two consecutive close taps (not a swipe or pinch).
+export function closeTap(first, second) {
+  if (!first || !second) return false;
+  const elapsed=second.at-first.at;
+  return elapsed>=0&&elapsed<=360&&Math.hypot(second.x-first.x,second.y-first.y)<=24;
+}

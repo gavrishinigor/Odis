@@ -1,7 +1,7 @@
 // Расшифровка голоса: правильный адрес, multipart с моделью и языком, понятные ошибки.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NativeSpeechRecorder, transcribe } from '../js/voice.js';
+import { NativeSpeechRecorder, Recorder, transcribe } from '../js/voice.js';
 import { prepareVoiceDrafts, prepareUnifiedRecords } from '../js/core/assistant.js';
 import { emptyState, addTask, migrate, rollover, todayOpen, exportBackup, importBackup, applyVoiceDrafts, applyUnifiedRecords, setDone } from '../js/core/store.js';
 import { wantsEvent, DEFAULT_GCAL } from '../js/core/gcal.js';
@@ -267,4 +267,102 @@ test('служебная команда не съедает содержател
     ['сделай уборку','Сделай уборку'],
     ['сделай мне заметку на завтра проверить замер','Проверить замер'],
   ]) assert.equal((await unified(phrase))[0].title,title,phrase);
+});
+
+
+const waitRestart = () => new Promise(resolve => setTimeout(resolve, 8));
+class IosRecognition {
+  start() { this.started = true; }
+  stop() { this.onend?.(); }
+  abort() { this.onend?.(); }
+  say(text, final=true) { this.onresult?.({ results: [{ isFinal: final, 0: { transcript: text } }] }); }
+}
+test('Safari: пауза не завершает пользовательскую запись, текст до и после паузы сохраняется', async()=>{
+  let ends=0;
+  const r=new NativeSpeechRecorder({ Recognition:IosRecognition, restartDelayMs:0, onEnd:()=>ends++ });
+  r.start();
+  const first=r.recognition;
+  first.say('Сегодня в двадцать два');
+  const stale=first.onend;
+  first.onend();
+  assert.equal(r.active,true); assert.equal(ends,0);
+  await waitRestart();
+  assert.notEqual(r.recognition,first);
+  stale(); // запоздалое событие старой сессии игнорируется
+  r.recognition.say('посмотреть фильм');
+  const result=await r.stop();
+  assert.equal(result.text,'Сегодня в двадцать два посмотреть фильм');
+  assert.equal(result.partial,false);
+  assert.equal(ends,1);
+});
+test('Safari: no-speech и aborted не отменяют запись, промежуточная фраза не теряется',async()=>{
+  const r=new NativeSpeechRecorder({Recognition:IosRecognition,restartDelayMs:0});
+  r.start();
+  r.recognition.say('На завтра',false);
+  r.recognition.onerror({error:'aborted'});
+  assert.equal(r.active,true);
+  await waitRestart();
+  r.recognition.onerror({error:'no-speech'});
+  assert.equal(r.active,true);
+  await waitRestart();
+  r.recognition.say('в 12 идти на работу');
+  const result=await r.stop();
+  assert.equal(result.text,'На завтра в 12 идти на работу');
+  assert.equal(result.partial,true);
+});
+test('Safari: остановка пользователем во время паузы сохраняет предыдущую сессию',async()=>{
+  const r=new NativeSpeechRecorder({Recognition:IosRecognition,restartDelayMs:100});
+  r.start(); r.recognition.say('Купить хлеб'); r.recognition.onend();
+  assert.equal(r.restarting,true);
+  const first=r.recognition;
+  assert.equal((await r.stop()).text,'Купить хлеб');
+  assert.equal(r.active,false);
+  assert.equal(r.recognition,first);
+});
+test('Safari: сеть прервалась несколько раз — уже распознанный текст доступен, причина ясна',async()=>{
+  const r=new NativeSpeechRecorder({Recognition:IosRecognition,restartDelayMs:0,maxTransientFailures:2});
+  r.start();r.recognition.say('В 12 идти на работу');r.recognition.onerror({error:'network'});
+  await waitRestart();r.recognition.onerror({error:'network'});
+  const result=await r.stop();
+  assert.equal(result.text,'В 12 идти на работу');
+  assert.equal(result.partial,true);
+  assert.match(result.error,/Нет связи/);
+});
+test('Safari: терминальная ошибка разрешения не перезапускает сессию и сохраняет слова',async()=>{
+  const r=new NativeSpeechRecorder({Recognition:IosRecognition,restartDelayMs:0});
+  r.start();r.recognition.say('Позвонить маме',false);r.recognition.onerror({error:'not-allowed'});
+  const result=await r.stop();
+  assert.equal(result.text,'Позвонить маме');
+  assert.match(result.error,/разрешения/);
+  assert.equal(r.active,false);
+});
+test('MediaRecorder: прерывание системой кеширует уже записанное аудио и не теряет его при stop',async()=>{
+  class FakeMediaRecorder {
+    constructor(){this.state='inactive';this.mimeType='audio/mp4';}
+    start(){this.state='recording';}
+    stop(){this.state='inactive';this.onstop?.();}
+  }
+  let closed=0, ends=0;
+  const r=new Recorder({MediaRecorderImpl:FakeMediaRecorder,getUserMedia:async()=>({getTracks:()=>[{stop:()=>closed++}]}),onEnd:()=>ends++});
+  await r.start();
+  r.rec.ondataavailable({data:new Blob([new Uint8Array([1,2,3])])});
+  r.rec.state='inactive';
+  r.rec.onstop();
+  const result=await r.stop();
+  assert.equal(result.blob.size,3);
+  assert.equal(result.partial,true);
+  assert.equal(closed,1);
+  assert.equal(ends,1);
+});
+test('MediaRecorder: нормальный stop получает последний аудиофрагмент и не помечает как прерывание',async()=>{
+  class FakeMediaRecorder {
+    constructor(){this.state='inactive';this.mimeType='audio/mp4';}
+    start(){this.state='recording';}
+    stop(){this.ondataavailable({data:new Blob(['tail'])});this.state='inactive';this.onstop();}
+  }
+  const r=new Recorder({MediaRecorderImpl:FakeMediaRecorder,getUserMedia:async()=>({getTracks:()=>[]})});
+  await r.start();r.rec.ondataavailable({data:new Blob(['start'])});
+  const result=await r.stop();
+  assert.equal(await result.blob.text(),'starttail');
+  assert.equal(result.partial,false);
 });
