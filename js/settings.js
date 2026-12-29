@@ -103,6 +103,10 @@ function mainPage() {
     h('h3.sect-title', {}, 'О приложении'),
     h('div.group.glass', {},
       h('div.row', {}, h('span.grow', {}, 'Версия'), h('span.val', {}, APP_VERSION)),
+      document.documentElement.dataset.platform === 'ios' && document.documentElement.dataset.mode === 'standalone'
+        ? h('div.block', {}, h('p.help', {}, `Высота веб-окна: ${Math.round(window.visualViewport?.height || innerHeight)} из ${Math.max(screen.width,screen.height)} пт.`),
+          document.documentElement.dataset.nativeGap === 'true' ? h('p.help', {}, 'Если iOS оставляет пустую полосу внизу: сначала сохраните резервную копию, затем добавьте ODIS заново из Safari. Не удаляйте старый значок, пока не убедитесь, что записи восстановлены.') : null)
+        : null,
       h('div.block', {}, h('p.help', {}, 'Голос распознаётся на вашем устройстве. Google Календарь синхронизируется только при отдельном включении.'))),
   ];
 }

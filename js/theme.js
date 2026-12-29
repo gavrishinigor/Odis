@@ -17,7 +17,7 @@ export function applyLook(look) {
   root.style.setProperty('--acc-ink', inkFor(acc));
   root.style.setProperty('--glass-a', String(glassAlpha(look.glass, theme)));
   root.style.setProperty('--blur', `${look.blur}px`);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#07132d');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#091931');
 }
 
 // «Авто»: тема диалогов следует системе.

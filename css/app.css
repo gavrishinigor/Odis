@@ -641,7 +641,7 @@ html { background: var(--outside); }
 #app .odis-nav .mic-btn svg {width:24px;height:24px;stroke-width:1.7}
 #app .capture-actions {display:none}
 #app .detail-heading {color:white}
-html {background:#07132d}
+html {background:#091931}
 
 @media (max-height:750px) {
   #app .month-view > .month-panel:first-child {padding-top:calc(3px + var(--sat))}
@@ -671,7 +671,13 @@ html[data-platform="ios"] #app {--nav-bottom:6px}
 html[data-platform="ios"][data-mode="standalone"] #app {--nav-bottom:max(20px,calc(var(--sab) - 10px))}
 /* If WebKit already excludes a native bottom region, the dock must
    stay just inside the painted viewport, not the physical screen. */
-html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app {--nav-bottom:6px}
+html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app {--nav-bottom:max(6px,calc(var(--sab) - 10px))}
+html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app .month-view .month-agenda-panel {
+  background:linear-gradient(to top,#091931 0%,#091931 18px,transparent 100px),radial-gradient(ellipse at 92% -13%,#246da5 0%,#163e73 25%,transparent 69%),linear-gradient(158deg,#173f79 0%,#102c59 30%,#0c2042 66%,#091931 100%);
+}
+html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app:is([data-screen="home"],[data-screen="detail"]) {
+  background:linear-gradient(to top,#091931,transparent 100px),radial-gradient(ellipse at 95% 72%,#195b9a 0%,transparent 65%),linear-gradient(165deg,#091631,#102d55 54%,#091931);
+}
 #app .quick-dock {position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;padding-bottom:var(--nav-bottom)}
 #app .month-view .month-agenda-panel {padding-bottom:var(--dock-space)}
 #app .main-view,#app[data-screen="home"] .main-view {padding-bottom:calc(var(--dock-space) + 12px)}

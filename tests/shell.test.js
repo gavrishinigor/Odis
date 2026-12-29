@@ -158,6 +158,18 @@ test('iOS native clipping: screen 844, web viewport 785; navbar must be inside 7
   assert.equal(viewportFrame({...v,visibleHeight:844,innerHeight:844}).bottom,844);
   assert.equal(viewportFrame({...v,visibleHeight:844}).bottom,785);
   assert.equal(viewportFrame({...v,innerHeight:844}).bottom,785);
-  assert.match(read('css/app.css'),/data-native-gap="true"[^}]+--nav-bottom:6px/);
+  assert.match(read('css/app.css'),/data-native-gap="true"[^}]+--nav-bottom:max\(6px/);
   assert.match(read('css/app.css'),/html\[data-platform="ios"\]\s*\{height:var\(--odis-visible-bottom/);
+});
+
+
+test('iOS install does not request deprecated translucent status-bar mode', () => {
+  const html=read('index.html'),manifest=JSON.parse(read('manifest.webmanifest'));
+  assert.doesNotMatch(html,/apple-mobile-web-app-status-bar-style/);
+  assert.match(html,/viewport-fit=cover/);
+  assert.equal(manifest.display,'standalone');
+  assert.equal(manifest.theme_color,'#091931');
+  assert.equal(manifest.background_color,'#091931');
+  assert.match(html,/name="theme-color" content="#091931"/);
+  assert.match(read('js/theme.js'),/#091931/);
 });
