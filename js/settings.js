@@ -1,7 +1,7 @@
 // Настройки: «Мозг (ИИ)», резервная копия, хранилище, о приложении.
 import * as S from './core/store.js';
 import { ACCENTS } from './core/store.js';
-import { h, ICONS, confirmBox, snackbar } from './ui.js';
+import { h, ICONS, confirmBox, snackbar, dismissKeyboard, isTextEditor } from './ui.js';
 import { APP_VERSION } from './version.js';
 import { lastVoice } from './voice-inbox.js';
 import { localAsrSupported, prefetchLocalAsr } from './local-asr.js';
@@ -13,29 +13,35 @@ import { calendarHowto } from './howto.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null;
-let page = 'main';
+let page = 'main', drawnPage = null, panelReturnFocus = null, clientDraft = null;
 
 export function openSettings(app, startPage = 'main') {
   ctx = app;
+  panelReturnFocus = document.activeElement;
+  drawnPage = null; clientDraft = null;
   page = startPage;
+  dismissKeyboard();
   const panel = $('settings');
   panel.hidden = false;
+  panel.scrollTop = 0;
   panel.classList.remove('closing');
   $('app').inert = true;
   document.body.classList.add('in-panel');
   draw();
   $('settingsBack').onclick = back;
+  $('settingsBack').focus({preventScroll:true});
 }
 
 function back() {
+  dismissKeyboard();
   if (page !== 'main') { page = 'main'; draw(); $('settings').scrollTo({ top: 0 }); return; }
   const panel = $('settings');
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  panel.classList.add('closing');
+  panel.hidden = true;
   $('app').inert = false;
   document.body.classList.remove('in-panel');
-  setTimeout(() => { panel.hidden = true; panel.classList.remove('closing'); }, reduce ? 0 : 240);
   ctx.render();
+  panelReturnFocus?.focus?.({preventScroll:true});
+  panelReturnFocus = null;
 }
 
 const PAGES = {
@@ -48,7 +54,10 @@ function draw() {
   const p = PAGES[page] || PAGES.main;
   $('settingsTitle').textContent = p.title;
   $('backLabel').textContent = p.back;
+  const scroll = drawnPage === page ? $('settings').scrollTop : 0;
   $('settingsBody').replaceChildren(...p.build());
+  drawnPage = page;
+  $('settings').scrollTop = scroll;
 }
 
 const save = () => ctx.persist();
@@ -61,7 +70,7 @@ function mainPage() {
     h('h3.sect-title', {}, 'Вид'),
     h('div.group.glass', {},
       h('button.row', { type: 'button', onclick: () => { page = 'look'; draw(); } },
-        h('span.grow', {}, 'Оформление', h('span.sub', {}, 'Тема, цвет кнопок, плашки')),
+        h('span.grow', {}, 'Оформление', h('span.sub', {}, 'Тема окон, цвет кнопок, плашки')),
         h('span.val', {}, `${themeName} · ${ACCENTS[look.accent].name}`),
         h('span', { html: ICONS.chev }))),
 
@@ -141,7 +150,7 @@ function importCopy() {
     if (!r.ok) { await confirmBox({ title: 'Не получилось', text: r.message, cancel: null }); return; }
     const ok = await confirmBox({
       title: 'Заменить данные?',
-      text: `Сейчас записей: ${ctx.state.tasks.length}. В копии: ${r.state.tasks.length}.\nТекущие записи и настройки будут заменены копией. Ключ ИИ останется прежним.`,
+      text: `Сейчас записей: ${ctx.state.tasks.length}. В копии: ${r.state.tasks.length}.\nТекущие записи и настройки будут заменены копией.`,
       ok: 'Заменить', danger: true,
     });
     if (!ok) return;
@@ -212,7 +221,7 @@ function lookPage() {
     themes.map(([id, name]) => h('button', { type: 'button', 'aria-pressed': String(look.theme === id), onclick: () => { set({ theme: id }); draw(); } }, name)));
   out.push(h('h3.sect-title', {}, 'Тема'));
   out.push(h('div.group.glass', {}, h('div.block', {}, seg,
-    h('p.help', {}, '«Авто» следует оформлению iPhone.'))));
+    h('p.help', {}, '«Авто» следует оформлению iPhone. Календарный рабочий стол сохраняет синюю тему.'))));
 
   // Цвет кнопок
   out.push(h('h3.sect-title', {}, 'Цвет кнопок'));
@@ -247,14 +256,14 @@ function switchEl(checked, onChange) {
 }
 
 // ---------- «Google Календарь» ----------
-onCalChange(() => { if (page === 'gcal' && !$('settings').hidden) draw(); });
+onCalChange(() => { if (page === 'gcal' && !$('settings').hidden && !isTextEditor(document.activeElement)) draw(); });
 
 function gcalPage() {
   const g = ctx.state.settings.gcal;
   const out = [];
   const st = calStatus();
   const token = getToken();
-  if (g.clientId && !ready(g.clientId)) prepare(g.clientId).then(() => { if (page === 'gcal') draw(); }).catch(() => {});
+  if (g.clientId && !ready(g.clientId)) prepare(g.clientId).then(() => { if (page === 'gcal' && !isTextEditor(document.activeElement)) draw(); }).catch(() => {});
 
   // Состояние
   let stateText;
@@ -280,16 +289,19 @@ function gcalPage() {
 
   // Client ID
   out.push(h('h3.sect-title', {}, 'Client ID'));
-  const idInput = h('input.input', { type: 'text', value: g.clientId, placeholder: '…apps.googleusercontent.com', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Client ID' });
+  const idInput = h('input.input', { type: 'text', value: clientDraft ?? g.clientId, placeholder: '…apps.googleusercontent.com', autocapitalize: 'off', spellcheck: 'false', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'Client ID' });
+  idInput.addEventListener('input', () => { clientDraft = idInput.value; });
+  idInput.addEventListener('keydown', e => {if(e.key==='Enter'){e.preventDefault();dismissKeyboard();}});
   out.push(h('div.group.glass', {}, h('div.block', {},
     idInput,
     h('div.btn-row', {},
-      h('button.btn.small', { type: 'button', onclick: async () => { try { idInput.value = (await navigator.clipboard.readText()).trim(); } catch { idInput.focus(); } } }, 'Вставить'),
+      h('button.btn.small', { type: 'button', onclick: async () => { try { idInput.value = (await navigator.clipboard.readText()).trim(); clientDraft = idInput.value; } catch { idInput.focus(); } } }, 'Вставить'),
       h('button.btn.small.primary', { type: 'button', onclick: async () => {
         const v = idInput.value.trim();
+        dismissKeyboard();
         if (v && !looksLikeClientId(v) && !(await confirmBox({ title: 'Похоже, это не Client ID', text: 'Client ID заканчивается на .apps.googleusercontent.com. Сохранить всё равно?', ok: 'Сохранить' }))) return;
         if (v !== g.clientId) { g.enabled = false; await signOut().catch(() => {}); }
-        g.clientId = v;
+        g.clientId = v; clientDraft = null;
         save();
         draw();
         if (v) prepare(v).then(() => draw()).catch((e) => snackbar(e.message));

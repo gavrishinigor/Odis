@@ -132,17 +132,28 @@ export const plural = (n, one, few, many) => {
   return many;
 };
 
-// iOS standalone can report a visualViewport shorter than the display by the
-// top native status area, even with viewport-fit=cover. Use the whole screen
-// when installed; use the visible viewport when an actual keyboard is shown.
-export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false}) {
-  const bottom = visibleHeight + visibleOffset;
-  if (platform !== 'ios' || mode !== 'standalone') return {height:visibleHeight,bottom};
-  const physical = portrait ? Math.max(screenWidth,screenHeight) : Math.min(screenWidth,screenHeight);
-  const full = Math.max(bottom,innerHeight || 0,physical || 0);
-  const keyboard = editing && full - bottom > 105;
-  const target = keyboard || full - bottom > 110 ? bottom : full;
-  return {height:target,bottom:target};
+// One visual frame for the app and all overlays. Never treat a moving
+// keyboard as a second bottom inset; keep the keyboard state until the
+// viewport has recovered, even after blur. The iPhone Home Screen mode
+// may omit the native status area from visualViewport when at rest.
+export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false,restingHeight=0,wasKeyboard=false}) {
+  const phone = platform === 'ios' && mode === 'standalone' && Math.min(screenWidth,screenHeight) <= 600;
+  const physical = phone ? (portrait ? Math.max(screenWidth,screenHeight) : Math.min(screenWidth,screenHeight)) : 0;
+  const visible = Math.max(1, visibleHeight || innerHeight || 1);
+  const top = Math.max(0, visibleOffset);
+  const baseline = Math.max(restingHeight || 0, innerHeight || 0, physical, visible);
+  const keyboard = (editing || wasKeyboard) && baseline - visible > (wasKeyboard ? 75 : 110);
+  if (keyboard) return {height:visible,top,bottom:top+visible,keyboard};
+  const height = phone && physical - visible <= 110 ? Math.max(visible, physical) : visible;
+  return {height,top:0,bottom:height,keyboard:false};
+}
+
+export function isTextEditor(el) {
+  return Boolean(el?.matches?.('textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], input[type="number"], [contenteditable="true"]'));
+}
+
+export function dismissKeyboard() {
+  if (isTextEditor(document.activeElement)) document.activeElement.blur();
 }
 
 // Two consecutive close taps (not a swipe or pinch).

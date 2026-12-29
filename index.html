@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик записей">
-  <meta name="odis-version" content="0.8.3">
+  <meta name="odis-version" content="1.0.0">
   <meta name="theme-color" content="#07132d">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -15,8 +15,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="stylesheet" href="css/app.css?v=0.8.3">
-  <script type="module" src="js/launch.js?v=0.8.3"></script>
+  <link rel="stylesheet" href="css/app.css?v=1.0.0">
+  <script type="module" src="js/launch.js?v=1.0.0"></script>
 </head>
 <body>
 
@@ -80,7 +80,8 @@
         </div>
         <form class="dock-row glass-strong" id="dockForm" autocomplete="off" hidden>
           <label class="sr-only" for="dockInput">Запись</label>
-          <input class="dock-input" id="dockInput" type="text" enterkeyhint="send" placeholder="Например, завтра в 12:00 идти на работу" maxlength="2000">
+          <input class="dock-input" id="dockInput" type="text" enterkeyhint="send" aria-label="Текст записи" placeholder="Например, завтра в 12:00 идти на работу" maxlength="2000">
+          <button class="keyboard-done" id="dockDone" type="button" aria-label="Свернуть клавиатуру" hidden>Готово</button>
           <button class="send-btn" id="sendBtn" type="submit" aria-label="Добавить" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -104,18 +105,19 @@
   <div class="scrim" id="sheetScrim" hidden></div>
   <section class="sheet glass-strong" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
     <div class="sheet-grab" aria-hidden="true"></div>
-    <h2 class="sheet-title" id="sheetTitle">Запись</h2>
+    <header class="sheet-head"><h2 class="sheet-title" id="sheetTitle">Запись</h2><button type="button" class="sheet-close" id="sheetClose" aria-label="Закрыть запись">Закрыть</button></header>
     <form id="sheetForm" class="form">
+      <div class="sheet-fields" id="sheetFields">
       <label class="field"><span>Название</span>
-        <textarea id="fTitle" rows="2" maxlength="200" required></textarea></label>
+        <textarea id="fTitle" rows="2" maxlength="2000" required enterkeyhint="done"></textarea></label>
       <div class="field-row" id="scheduleFields">
         <label class="field"><span>Дата</span><input id="fDue" type="date" required></label>
         <label class="field"><span>Время</span><input id="fTime" type="time"></label>
       </div>
       <label class="field"><span>Адрес или объект</span>
-        <input id="fObject" type="text" maxlength="80" placeholder="Например, Ленина 5"></label>
+        <input id="fObject" type="text" enterkeyhint="done" maxlength="80" placeholder="Например, Ленина 5"></label>
       <div class="field-row" id="taskDetails">
-        <label class="field"><span>Объём</span><input id="fVolume" type="text" maxlength="40" placeholder="Например, 3 м²"></label>
+        <label class="field"><span>Объём</span><input id="fVolume" type="text" enterkeyhint="done" maxlength="40" placeholder="Например, 3 м²"></label>
         <label class="field"><span>Google Календарь</span><select id="fCalendar">
           <option value="">По настройкам</option>
           <option value="true">В Календарь</option>
@@ -125,7 +127,9 @@
       <label class="field"><span>Папка</span><select id="fFolder"></select></label>
       <p class="sheet-note" id="sheetNote" hidden></p>
       <p class="sheet-note" id="sheetError" role="alert" hidden>Не удалось сохранить изменения. Повторите попытку.</p>
+      </div>
       <div class="sheet-actions">
+        <button type="button" class="btn keyboard-done" id="sheetDone" aria-label="Свернуть клавиатуру" hidden>Готово</button>
         <button type="button" class="btn danger" id="sheetDelete">Удалить</button>
         <button type="submit" class="btn primary" id="sheetSave">Сохранить</button>
       </div>
@@ -140,7 +144,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Назад</span>
         </button>
         <h2 class="panel-title" id="settingsTitle">Настройки</h2>
-        <span></span>
+        <button class="panel-keyboard-done" type="button" id="settingsDone" aria-label="Свернуть клавиатуру" hidden>Готово</button>
       </div>
     </header>
     <div class="panel-body" id="settingsBody"></div>

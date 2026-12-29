@@ -34,6 +34,8 @@ function idleForUpdate() {
     document.getElementById('dock')?.dataset.pendingCapture !== 'true' &&
     document.getElementById('dock')?.dataset.asrPreparing !== 'true' &&
     document.getElementById('sheet')?.hidden !== false &&
+    document.getElementById('captureMenu')?.hidden !== false &&
+    document.getElementById('modal')?.hidden !== false &&
     document.getElementById('settings')?.hidden !== false;
 }
 async function checkRelease(force = false) {

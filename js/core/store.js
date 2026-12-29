@@ -25,11 +25,11 @@ export const DEFAULT_SETTINGS = {
 
 // Оформление: тема, цвет кнопок, стекло плашек. Старые настройки обоев удаляются при миграции.
 export const ACCENTS = {
-  cappuccino: { name: 'Капучино', dark: '#96623f', light: '#7a4f34' },
-  espresso: { name: 'Эспрессо', dark: '#5b3826', light: '#4e3022' },
-  mocha: { name: 'Мокко', dark: '#8a5638', light: '#6e4129' },
-  latte: { name: 'Латте', dark: '#c9a07a', light: '#c9a07a' },
-  caramel: { name: 'Карамель', dark: '#c4813f', light: '#9c5f24' },
+  cappuccino: { name: 'Лазурь', dark: '#83c5ff', light: '#2365b0' },
+  espresso: { name: 'Индиго', dark: '#b3b7ff', light: '#4742a8' },
+  mocha: { name: 'Кобальт', dark: '#a2b8ff', light: '#3155af' },
+  latte: { name: 'Лёд', dark: '#d8edff', light: '#316c93' },
+  caramel: { name: 'Бирюза', dark: '#8be0ed', light: '#146d80' },
 };
 export const THEMES = ['auto', 'light', 'dark'];
 export const DEFAULT_LOOK = { theme: 'auto', accent: 'cappuccino', glass: 70, blur: 16 };

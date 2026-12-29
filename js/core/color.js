@@ -13,8 +13,8 @@ export function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-export const INK_LIGHT = '#fff7ee';
-export const INK_DARK = '#2a1a0e';
+export const INK_LIGHT = '#f6faff';
+export const INK_DARK = '#0b2548';
 
 export function inkFor(bg) {
   return contrast(bg, INK_LIGHT) >= contrast(bg, INK_DARK) ? INK_LIGHT : INK_DARK;

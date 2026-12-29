@@ -73,7 +73,7 @@ test('единый экран без старых обоев: безопасна
   assert.doesNotMatch(html, /id="(?:bg|rain|dayLayer)"/);
   assert.doesNotMatch(read('js/app.js'), /loadBg|applyBg/);
   assert.match(css, /--nav-bottom:max\(6px,calc\(var\(--sab\) - 10px\)\)/);
-  assert.match(css, /top:var\(--odis-visible-bottom,100dvh\)/);
+  assert.match(css, /top:var\(--odis-visible-top,0px\)/);
   assert.match(read('js/app.js'), /vv\?\.offsetTop/);
   assert.match(css, /#app #monthAgenda[^}]*overflow-y:auto/);
   assert.match(css, /html,body[^}]*overscroll-behavior:none/);
@@ -93,9 +93,9 @@ test('один тип записей, один обработчик голосо
 test('iPhone standalone uses whole screen rather than truncated status-area viewport', async () => {
   const {viewportFrame}=await import('../js/ui.js');
   const values={platform:'ios',mode:'standalone',visibleHeight:785,visibleOffset:0,innerHeight:785,screenWidth:390,screenHeight:844,portrait:true};
-  assert.deepEqual(viewportFrame(values),{height:844,bottom:844});
-  assert.deepEqual(viewportFrame({...values,mode:'browser'}),{height:785,bottom:785});
-  assert.deepEqual(viewportFrame({...values,visibleHeight:455,editing:true}),{height:455,bottom:455});
+  assert.deepEqual(viewportFrame(values),{height:844,top:0,bottom:844,keyboard:false});
+  assert.deepEqual(viewportFrame({...values,mode:'browser'}),{height:785,top:0,bottom:785,keyboard:false});
+  assert.deepEqual(viewportFrame({...values,visibleHeight:455,editing:true}),{height:455,top:0,bottom:455,keyboard:true});
   assert.match(read('css/app.css'), /#app \.quick-dock \{\s*position:absolute;top:auto;bottom:0/);
 });
 test('PWA rechecks release on resume without changing user storage', () => {
@@ -111,7 +111,7 @@ test('двойной тап не меняет размеры рабочего с
   assert.equal(closeTap({x:10,y:20,at:100},{x:50,y:22,at:320}),false);
   assert.equal(closeTap({x:10,y:20,at:100},{x:12,y:22,at:500}),false);
   assert.match(read('js/app.js'),/vv\.scale > 1\.025/);
-  assert.match(read('css/app.css'),/--nav-bottom:20px/);
+  assert.match(read('css/app.css'),/--nav-bottom:max\(20px/);
 });
 
 test('локальная диктовка использует единственный собственный источник',()=>{
@@ -126,4 +126,25 @@ test('локальная диктовка использует единстве�
   assert.match(read('.github/workflows/pages.yml'),/icons asr _site/);
   assert.match(read('tools/fetch-asr.py'),/d7a9a9a270802d340627375529a63cc9acb22d188736031b1090a596534aa096/);
   assert.match(read('js/pcm-recorder.js'),/AudioWorkletNode/);
+});
+
+test('keyboard frame stays stable through blur, offset, and delayed dismissal',async()=>{
+  const {viewportFrame}=await import('../js/ui.js');
+  const v={platform:'ios',mode:'standalone',visibleHeight:410,visibleOffset:76,innerHeight:785,screenWidth:390,screenHeight:844,restingHeight:844,editing:true};
+  assert.deepEqual(viewportFrame(v),{height:410,top:76,bottom:486,keyboard:true});
+  assert.deepEqual(viewportFrame({...v,editing:false,wasKeyboard:true}),{height:410,top:76,bottom:486,keyboard:true});
+  assert.deepEqual(viewportFrame({...v,visibleHeight:785,visibleOffset:0,editing:false,wasKeyboard:true}),{height:844,top:0,bottom:844,keyboard:false});
+  assert.deepEqual(viewportFrame({...v,platform:'android',mode:'browser',visibleOffset:0}),{height:410,top:0,bottom:410,keyboard:true});
+  assert.deepEqual(viewportFrame({...v,platform:'desktop',mode:'browser',visibleHeight:500,visibleOffset:0,innerHeight:500,restingHeight:500}),{height:500,top:0,bottom:500,keyboard:false});
+});
+test('manual editor has independent scrolling, reachable buttons, and one frame controller',()=>{
+  const html=read('index.html'),css=read('css/app.css'),app=read('js/app.js');
+  assert.match(html,/id="sheetFields"/);
+  assert.match(html,/id="sheetDone"/);
+  assert.match(html,/id="dockDone"/);
+  assert.match(css,/\.sheet-fields[^}]+overflow-y:auto/);
+  assert.match(css,/#sheet\s*\{[^}]+max-height:calc\(100%/);
+  assert.doesNotMatch(app,/fitKeyboard/);
+  assert.doesNotMatch(css,/var\(--keyboard/);
+  assert.match(read('js/launch.js'),/captureMenu/);
 });

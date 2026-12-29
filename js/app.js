@@ -6,7 +6,7 @@ import { micErrorText } from './voice.js';
 import { AdaptiveRecorder, captureSupported } from './pcm-recorder.js';
 import { savePending, removePending, listPending, rememberVoice } from './voice-inbox.js';
 import { localAsrSupported, localTranscribe, prefetchLocalAsr } from './local-asr.js';
-import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap } from './ui.js';
+import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame, closeTap, isTextEditor, dismissKeyboard } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
 import { applyLook } from './theme.js';
@@ -317,10 +317,11 @@ function toggleDone(id, li) {
 }
 
 // ---------- шторка правки ----------
-let sheetId = null;
+let sheetId = null, sheetReturnFocus = null;
 function openSheet(id) {
   const task = app.state.tasks.find((x) => x.id === id);
   if (!task) return;
+  sheetReturnFocus = document.activeElement;
   sheetId = id;
   $('sheetTitle').textContent = 'Запись';
   $('fTitle').maxLength = 2000;
@@ -343,19 +344,26 @@ function openSheet(id) {
   $('sheetScrim').hidden = false;
   $('app').inert = true;
   $('sheet').classList.remove('closing');
+  $('sheetFields').scrollTop = 0;
+  $('sheetClose').focus({preventScroll:true});
   hideSnack();
 }
 function closeSheet() {
   const sheet = $('sheet');
   if (sheet.hidden) return;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  sheet.classList.add('closing');
+  dismissKeyboard();
+  sheet.hidden = true;
   $('sheetScrim').hidden = true;
   $('app').inert = false;
-  setTimeout(() => { sheet.hidden = true; sheet.classList.remove('closing'); }, reduce ? 0 : 240);
   sheetId = null;
+  sheetReturnFocus?.focus?.({preventScroll:true});
+  sheetReturnFocus = null;
 }
 $('sheetScrim').addEventListener('click', closeSheet);
+$('sheetClose').addEventListener('click', closeSheet);
+$('sheetDone').addEventListener('click', dismissKeyboard);
+$('settingsDone').addEventListener('click', dismissKeyboard);
+for (const id of ['sheetDone','dockDone','settingsDone']) $(id).addEventListener('pointerdown', e => e.preventDefault());
 $('fDue').addEventListener('input', updateNoteSchedule);
 
 function updateNoteSchedule() {
@@ -374,6 +382,7 @@ $('sheetForm').addEventListener('submit', (e) => {
     folder: $('fFolder').value || null, volume: $('fVolume').value, calendar: calendar ? calendar === 'true' : null,
   }));
   if (!saved) { $('sheetError').hidden = false; return; }
+  if (app.view === 'month') selectedDate = $('fDue').value;
   closeSheet();
   render();
 });
@@ -386,7 +395,7 @@ $('sheetDelete').addEventListener('click', () => {
   render();
   snackbar(`Удалено: ${task.title}`, () => restore(snap));
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) { if (isTextEditor(document.activeElement)) dismissKeyboard(); else closeSheet(); } });
 
 // Ключ `home` занят главной; папка «Дом» хранится и открывается как `folder-home`.
 function go(view) {
@@ -394,7 +403,7 @@ function go(view) {
   const previous = app.view;
   app.view = view;
   render();
-  window.scrollTo({ top: 0 });
+  $('lists').scrollTop = 0;
   if (view !== 'month') $(view === 'home' ? 'homeTitle' : 'topTitle').focus({ preventScroll: true });
   if ((previous === 'home' && view === 'month' || previous === 'month' && view === 'home')
     && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -408,7 +417,7 @@ $('homeView').addEventListener('click', (e) => {
   const route = e.target.closest('button[data-route]')?.dataset.route;
   if (route) go(route);
 });
-$('goHome').addEventListener('click', () => go('month'));
+$('goHome').addEventListener('click', () => go('home'));
 $('navToday').addEventListener('click', () => { selectedDate = app.today(); go('month'); });
 $('navCalendar').addEventListener('click', () => go('month'));
 $('navTasks').addEventListener('click', () => go('home'));
@@ -422,14 +431,6 @@ $('fFolder').replaceChildren(h('option', { value: '' }, 'Без списка'),
 // ---------- ввод текста и голос ----------
 const input = $('dockInput');
 const dock = $('dock');
-const viewport = window.visualViewport;
-function fitKeyboard() {
-  const offset = viewport && document.activeElement === input ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
-  dock.style.setProperty('--keyboard', `${offset}px`);
-}
-viewport?.addEventListener('resize', fitKeyboard);
-viewport?.addEventListener('scroll', fitKeyboard);
-input.addEventListener('blur', () => dock.style.removeProperty('--keyboard'));
 let busy = false;
 let openingMic = false;
 const mic = $('micBtn');
@@ -439,6 +440,7 @@ function showCapture(open, focus = false) {
   $('captureMenu').hidden = !open;
   $('addToggle').setAttribute('aria-expanded', String(open));
   if (!open) {
+    if (document.activeElement === input) dismissKeyboard();
     $('dockForm').hidden = true;
     $('captureWrite').setAttribute('aria-expanded', 'false');
   }
@@ -448,9 +450,10 @@ function textInput() {
   showCapture(true);
   $('dockForm').hidden = false;
   $('captureWrite').setAttribute('aria-expanded', 'true');
-  input.focus();
+  input.focus({preventScroll:true});
 }
 $('addToggle').addEventListener('click', (e) => { e.stopPropagation(); if ($('captureMenu').hidden) textInput(); else showCapture(false); });
+$('dockDone').addEventListener('click', dismissKeyboard);
 let voiceFromKeyboard = false;
 $('captureWrite').addEventListener('click', () => { voiceFromKeyboard = false; textInput(); });
 input.addEventListener('input', () => {
@@ -461,6 +464,7 @@ $('dockForm').addEventListener('submit', async (e) => {
   const text = input.value.trim();
   if (!text || busy || openingMic || mic.dataset.state !== 'idle') return;
   input.readOnly = true;
+  dismissKeyboard();
   try {
     if (await saveVoice(text, { source: voiceFromKeyboard ? 'voice' : 'text' })) {
       input.value = '';
@@ -479,7 +483,7 @@ $('dockForm').addEventListener('submit', async (e) => {
 async function saveVoice(text, { partial = false, source = 'voice', captureID = null, referenceDate = null } = {}) {
   busy = true;
   hideSnack();
-  status('Разбираю диктовку…', { ms: 0 });
+  status(source === 'text' ? 'Сохраняю запись…' : 'Разбираю диктовку…', { ms: 0 });
   try {
     const date = captureDate || (app.view === 'month' ? selectedDate : app.today());
     if(captureID && app.state.voiceCaptureIds?.includes(captureID))return true;
@@ -510,7 +514,7 @@ async function saveVoice(text, { partial = false, source = 'voice', captureID = 
     voiceFromKeyboard = false;
     return Boolean(changed);
   } catch (error) {
-    status('Не удалось сохранить диктовку: ' + error.message, { error: true });
+    status('Не удалось сохранить запись: ' + error.message, { error: true });
     return false;
   } finally { busy = false; }
 }
@@ -587,6 +591,7 @@ mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
+  dismissKeyboard();
   if (!captureSupported() || !localAsrSupported()) {
     status('Для локальной диктовки нужен современный Safari или Chrome с доступом к микрофону. Ручной ввод: «+» в плане дня.', { error: true, ms: 10000 });
     return;
@@ -682,12 +687,16 @@ $('settingsMenu').addEventListener('click', (e) => {
 });
 document.addEventListener('click', (e) => {
   if (!$('settingsAnchor').contains(e.target)) showSettingsMenu(false);
-  if (!dock.contains(e.target) && !$('addToggle').contains(e.target)) showCapture(false);
+  if (!dock.contains(e.target) && !$('addToggle').contains(e.target) && !$('sheet').contains(e.target) && !$('settings').contains(e.target)) {
+    if (input.value.trim() && !$('captureMenu').hidden) dismissKeyboard();
+    else showCapture(false);
+  }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('settingsMenu').hidden) showSettingsMenu(false, true);
-  else if (!$('captureMenu').hidden) showCapture(false, true);
+  else if (!$('sheet').hidden || !$('modal').hidden || !$('settings').hidden) return;
+  else if (!$('captureMenu').hidden) { if (document.activeElement === input) dismissKeyboard(); else showCapture(false, true); }
 });
 
 // ---------- служебное ----------
@@ -710,37 +719,77 @@ function syncDeviceLayout() {
   root.dataset.mode = isStandalone() ? 'standalone' : 'browser';
 }
 syncDeviceLayout();
+let restingHeight = 0, keyboardOpen = false, lastOrientation = '';
+let viewportTick = 0;
 function syncVisibleViewport() {
+  if (viewportTick) return;
+  viewportTick = setTimeout(() => { viewportTick = 0; measureViewport(); }, 0);
+}
+function measureViewport() {
   const vv = window.visualViewport;
-  // Zoom changes the visibleViewport but must not shrink the app or push the dock out.
-  if (vv && vv.scale > 1.025) return;
+  if (vv && vv.scale > 1.025) return; // deliberate pinch zoom must not resize the layout
   const root = document.documentElement;
-  const editing = Boolean(document.activeElement?.matches('input,textarea,[contenteditable="true"]'));
+  const portrait = screen.orientation?.type?.startsWith('portrait') ?? (screen.height >= screen.width);
+  const orientation = portrait ? 'portrait' : 'landscape';
+  if (orientation !== lastOrientation) { restingHeight = 0; keyboardOpen = false; lastOrientation = orientation; }
+  const editing = isTextEditor(document.activeElement);
   const frame = viewportFrame({
     platform:root.dataset.platform, mode:root.dataset.mode,
     visibleHeight:vv?.height || window.innerHeight, visibleOffset:vv?.offsetTop || 0,
     innerHeight:window.innerHeight, screenWidth:screen.width, screenHeight:screen.height,
-    portrait:matchMedia('(orientation: portrait)').matches, editing
+    portrait, editing, restingHeight, wasKeyboard:keyboardOpen,
   });
-  root.style.setProperty('--odis-visible-height', `${frame.height}px`);
-  root.style.setProperty('--odis-visible-bottom', `${frame.bottom}px`);
+  keyboardOpen = frame.keyboard;
+  if (!keyboardOpen && !editing) restingHeight = frame.height;
+  root.dataset.keyboard = String(keyboardOpen);
+  root.style.setProperty('--odis-visible-height', `${Math.round(frame.height)}px`);
+  root.style.setProperty('--odis-visible-top', `${Math.round(frame.top)}px`);
+  root.style.setProperty('--odis-visible-bottom', `${Math.round(frame.bottom)}px`);
+  $('dockDone').hidden = document.activeElement !== input && !keyboardOpen;
+  $('settingsDone').hidden = !keyboardOpen && !(editing && $('settings').contains(document.activeElement));
+  $('sheetDone').hidden = !keyboardOpen && !(editing && $('sheet').contains(document.activeElement));
+  // Scroll only the focused field's own form, never the page or calendar.
+  const active = document.activeElement;
+  const scroll = editing && active.closest('#sheetFields, #settings');
+  if (scroll && keyboardOpen) {
+    const field = active.getBoundingClientRect(), region = scroll.getBoundingClientRect();
+    const header = scroll.id === 'settings' ? $('settings').querySelector('.panel-top').getBoundingClientRect().bottom : region.top;
+    if (field.bottom > region.bottom - 12) scroll.scrollTop += field.bottom - region.bottom + 12;
+    else if (field.top < header + 8) scroll.scrollTop -= header + 8 - field.top;
+  }
 }
-
-syncVisibleViewport();
+function settleViewport() {
+  syncVisibleViewport();
+  // Safari may report its final viewport only after the keyboard animation.
+  for (const delay of [80, 220, 450]) setTimeout(syncVisibleViewport, delay);
+}
+measureViewport();
 window.addEventListener('resize', syncVisibleViewport, { passive: true });
 window.visualViewport?.addEventListener('resize', syncVisibleViewport, { passive: true });
 window.visualViewport?.addEventListener('scroll', syncVisibleViewport, { passive: true });
-window.addEventListener('pageshow', syncVisibleViewport, { passive: true });
-document.addEventListener('focusin', syncVisibleViewport);
-document.addEventListener('focusout', () => setTimeout(syncVisibleViewport, 120));
-matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); syncVisibleViewport(); });
+window.addEventListener('pageshow', settleViewport, { passive: true });
+document.addEventListener('focusin', settleViewport);
+document.addEventListener('focusout', settleViewport);
+matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); settleViewport(); });
+new ResizeObserver(() => {
+  $('app').style.setProperty('--dock-space', `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+}).observe(dock);
+
+// iOS offers no universal software keyboard dismiss API; blur is the
+// standard, synchronous exit. Let Enter on single-line edit fields finish
+// text editing rather than accidentally submit the whole record.
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing && isTextEditor(e.target) && e.target.closest('#sheet') && e.target.tagName === 'INPUT') {
+    e.preventDefault(); dismissKeyboard();
+  }
+});
 
 // iOS standalone can still trigger smart-zoom after two fast taps on a
 // non-interactive surface. Cancel only the second close single-finger tap;
 // do not interfere with text editing, scrolling or multi-touch.
 let touchStart = null, lastTap = null;
 const editableTouch = target => target instanceof Element &&
-  Boolean(target.closest('input,textarea,select,[contenteditable="true"]'));
+  Boolean(target.closest('button,input,textarea,select,a,summary,[contenteditable="true"]'));
 document.addEventListener('touchstart', e => {
   if (e.touches.length !== 1 || editableTouch(e.target)) { touchStart = null; lastTap = null; return; }
   const t = e.touches[0];
