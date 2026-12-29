@@ -4,7 +4,7 @@ import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from '
 import { prepareUnifiedRecords } from './core/assistant.js';
 import { brainReady } from './core/brain.js';
 import { Recorder, NativeSpeechRecorder, nativeSpeechSupported, transcribe, voiceSupported, micErrorText } from './voice.js';
-import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
+import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural, viewportFrame } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
 import { applyLook } from './theme.js';
@@ -665,17 +665,25 @@ function syncDeviceLayout() {
 syncDeviceLayout();
 function syncVisibleViewport() {
   const vv = window.visualViewport;
-  const height = vv?.height || window.innerHeight;
-  const bottom = (vv?.offsetTop || 0) + height;
   const root = document.documentElement;
-  root.style.setProperty('--odis-visible-height', `${height}px`);
-  root.style.setProperty('--odis-visible-bottom', `${bottom}px`);
+  const editing = Boolean(document.activeElement?.matches('input,textarea,[contenteditable="true"]'));
+  const frame = viewportFrame({
+    platform:root.dataset.platform, mode:root.dataset.mode,
+    visibleHeight:vv?.height || window.innerHeight, visibleOffset:vv?.offsetTop || 0,
+    innerHeight:window.innerHeight, screenWidth:screen.width, screenHeight:screen.height,
+    portrait:matchMedia('(orientation: portrait)').matches, editing
+  });
+  root.style.setProperty('--odis-visible-height', `${frame.height}px`);
+  root.style.setProperty('--odis-visible-bottom', `${frame.bottom}px`);
 }
+
 syncVisibleViewport();
 window.addEventListener('resize', syncVisibleViewport, { passive: true });
 window.visualViewport?.addEventListener('resize', syncVisibleViewport, { passive: true });
 window.visualViewport?.addEventListener('scroll', syncVisibleViewport, { passive: true });
 window.addEventListener('pageshow', syncVisibleViewport, { passive: true });
+document.addEventListener('focusin', syncVisibleViewport);
+document.addEventListener('focusout', () => setTimeout(syncVisibleViewport, 120));
 matchMedia('(display-mode: standalone)').addEventListener?.('change', () => { syncDeviceLayout(); syncVisibleViewport(); });
 
 // Retire only the obsolete imported wallpaper; never clear localStorage, task data or API keys.

@@ -131,3 +131,16 @@ export const plural = (n, one, few, many) => {
   if (b === 1) return one;
   return many;
 };
+
+// iOS standalone can report a visualViewport shorter than the display by the
+// top native status area, even with viewport-fit=cover. Use the whole screen
+// when installed; use the visible viewport when an actual keyboard is shown.
+export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false}) {
+  const bottom = visibleHeight + visibleOffset;
+  if (platform !== 'ios' || mode !== 'standalone') return {height:visibleHeight,bottom};
+  const physical = portrait ? Math.max(screenWidth,screenHeight) : Math.min(screenWidth,screenHeight);
+  const full = Math.max(bottom,innerHeight || 0,physical || 0);
+  const keyboard = editing && full - bottom > 105;
+  const target = keyboard || full - bottom > 110 ? bottom : full;
+  return {height:target,bottom:target};
+}

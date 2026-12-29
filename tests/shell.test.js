@@ -89,3 +89,17 @@ test('один тип записей, один обработчик голосо
   assert.match(app, /applyUnifiedRecords/);
   assert.doesNotMatch(app, /handleText\(/);
 });
+
+test('iPhone standalone uses whole screen rather than truncated status-area viewport', async () => {
+  const {viewportFrame}=await import('../js/ui.js');
+  const values={platform:'ios',mode:'standalone',visibleHeight:785,visibleOffset:0,innerHeight:785,screenWidth:390,screenHeight:844,portrait:true};
+  assert.deepEqual(viewportFrame(values),{height:844,bottom:844});
+  assert.deepEqual(viewportFrame({...values,mode:'browser'}),{height:785,bottom:785});
+  assert.deepEqual(viewportFrame({...values,visibleHeight:455,editing:true}),{height:455,bottom:455});
+  assert.match(read('css/app.css'), /#app \.quick-dock \{\s*position:absolute;top:auto;bottom:0/);
+});
+test('PWA rechecks release on resume without changing user storage', () => {
+  assert.match(read('js/launch.js'),/visibilitychange/);
+  assert.match(read('js/launch.js'),/odis-check/);
+  assert.match(read('sw.js'),/url\.searchParams\.has\('odis-check'\)/);
+});

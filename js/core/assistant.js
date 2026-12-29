@@ -120,7 +120,7 @@ const recordWords = {
 };
 const hourWords = Object.keys(recordWords).filter(w => recordWords[w] <= 23).sort((a,b)=>b.length-a.length).join('|');
 const minuteWords = '(?:ноль\\s+(?:ноль|один|два|три|четыре|пять|шесть|семь|восемь|девять)|(?:двадцать|тридцать|сорок|пятьдесят)(?:\\s+(?:один|два|три|четыре|пять|шесть|семь|восемь|девять))?|'+hourWords+'|\\d{1,2})';
-const recordHour = '(?:двадцать\\s+(?:один|два|три)|'+hourWords+'|\\d{1,2})';
+const recordHour = '(?:двадцать\\s+(?:один|два|две|три)(?!\\p{L})|двадцать(?!\\s+(?:один|два|две|три)(?!\\p{L}))|'+hourWords.split('|').filter(w=>w!=='двадцать').join('|')+'|\\d{1,2})';
 const boundary = '(?<![\\p{L}\\d])';
 const endWord = '(?![\\p{L}\\d])';
 const recNumber = value => /^\d+$/u.test(value) ? Number(value) : value.toLowerCase().split(/\s+/u).reduce((n,w)=>n+(recordWords[w] ?? 0),0);
@@ -186,18 +186,32 @@ function recordTime(s) {
   return old.time?old:{time:null,rest:s}; // no guessed hours
 }
 
-const capturePrefix=/^\s*(?:(?:пожалуйста|мне)[, :]+)*(?:(?:запиши(?:те)?|записать|добавь(?:те)?|добавить|создай(?:те)?|создать|поставь(?:те)?|внеси|занеси|запланируй|сделай|напомни(?:ть)?|назначь)(?!\p{L})\s*(?:мне\s+)?|(?:задача|задачу|заметка|заметку|напоминание|новую\s+запись|запись|событие)(?=\s*[:—–-])\s*|(?:надо|нужно|необходимо)(?!\p{L})\s*)[, :—–-]*/iu;
+// Перед командой диктовка нередко вставляет «но, пожалуйста», когда человек
+// уточняет дату. Снимаем только служебную оболочку, а не глагол содержания:
+// «запиши записать видео» должно сохранить именно «Записать видео».
+const capturePrefix=/^\s*(?:(?:но|а|и|только|именно|пожалуйста|мне)(?!\p{L})[\s,.:;—–-]+)*(?:(?:запиши(?:те)?|добавь(?:те)?|создай(?:те)?|поставь(?:те)?|внеси|занеси|запланируй|напомни|назначь)(?!\p{L})[\s,.:;—–-]*(?:мне[\s,.:;—–-]+)?|сделай(?:те)?\s+(?:мне\s+)?(?=(?:заметку|запись|напоминание|задачу)(?!\p{L})))[\s,.:;—–-]*/iu;
+const captureSuffix=/[\s,;—–-]+(?:(?:но|а|только|пожалуйста|мне)[\s,.:;—–-]+)*(?:запиши(?:те)?|добавь(?:те)?|внеси|напомни)(?:\s+мне)?[\s,.!?;:—–-]*$/iu;
+const labelPrefix=/^(?:задачу|заметку|напоминание|событие|новую\s+запись|запись)(?=\s|[:—–-])[\s,.:;—–-]*/iu;
+const titledPrefix=/^(?:задача|заметка|напоминание|событие|запись)\s*[:—–-][\s,.:;—–-]*/iu;
 const calendarPattern=/(?<![\p{L}\d])(?:без\s+(?:(?:google|гугл)\s+)?календаря|не\s+в\s+(?:(?:google|гугл)\s+)?календарь|только\s+в\s+odis|в\s+(?:(?:google|гугл)\s+)?календарь)(?!\p{L})/giu;
 const knownFolderPattern=/(?<![\p{L}\d])в\s+папк[ау]\s+["«]?(?:дом|дома|домашние|работа|работу|рабочее|здоровье|здоровья|близкие|близких|семья)(?!\p{L})["»]?/giu;
+const trimTitle = text => text.trim().replace(/^[\s,.:;!?—–-]+|[\s,.:;!?—–-]+$/gu,'');
 const cleanRecordTitle = text => {
-  let body=text.trim().replace(/^[\s,.:;—–-]+|[\s,.:;—–-]+$/gu,'');
-  for(let i=0;i<4;i++){
-    const next=body.replace(capturePrefix,'').trim();
-    if(next===body)break;body=next;
-  }
-  body=body.replace(/^(?:задачу|заметку|напоминание|событие|запись)(?=\s|[:—–-])/iu,'').replace(/^[\s,.:;—–-]+|[\s,.:;—–-]+$/gu,'');
+  let body=trimTitle(text);
+  const prefix=body.match(capturePrefix);
+  if(prefix){body=trimTitle(body.slice(prefix[0].length));body=trimTitle(body.replace(labelPrefix,''));}
+  else body=trimTitle(body.replace(titledPrefix,''));
+  // Последнее «запиши» после самой фразы тоже служебное.
+  body=trimTitle(body.replace(captureSuffix,''));
   return cap(body);
 };
+
+function scheduleOnly(segment,today,fallback){
+  const d=recordDate(segment,today,fallback), t=recordTime(d.rest);
+  if(!d.due&&!t.time)return false;
+  const remains=cleanRecordTitle(t.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' '));
+  return !remains || /^(?:но|а|и|только|именно|пожалуйста|мне)$/iu.test(remains);
+}
 
 // Единственный формат записи для микрофона и клавиатуры. Разделяем только
 // явно начатые отдельные команды, а не каждую фразу, союз или знак «и».
@@ -205,7 +219,13 @@ export async function prepareUnifiedRecords({text,today,selectedDate}) {
   const original=normalize(text);
   if(!original)return [];
   const fallback=isISO(selectedDate)?selectedDate:today;
-  const pieces=original.split(/(?<=[.!?;])\s+(?=(?:пожалуйста[, ]+)?(?:запиши|добавь|внеси|напомни|создай|поставь|назначь|отметь|закрой)(?!\p{L}))/iu).filter(Boolean);
+  const chunks=original.split(/(?<=[.!?;])\s+(?=(?:(?:но|а|и|пожалуйста|только)[, ]+)*(?:запиши|добавь|внеси|напомни|создай|поставь|назначь|отметь|закрой)(?!\p{L}))/iu).filter(Boolean);
+  const pieces=[];
+  for(let i=0;i<chunks.length;i++){
+    if(i<chunks.length-1&&scheduleOnly(chunks[i],today,fallback)){
+      chunks[i+1]=chunks[i]+' '+chunks[i+1];
+    } else pieces.push(chunks[i]);
+  }
   const records=[];
   for(const segment of pieces){
     // Завершение разрешается только по явной команде. «Запиши, что сделал»
@@ -218,7 +238,11 @@ export async function prepareUnifiedRecords({text,today,selectedDate}) {
       }
     }
     const date=recordDate(segment,today,fallback);
+    // Если человек повторил день/час при уточнении, не оставляем эти слова
+    // в названии. Противоречащие значения сохраняем в тексте, не угадывая.
+    if(date.due){const repeat=recordDate(date.rest,today,fallback);if(repeat.due===date.due)date.rest=repeat.rest;}
     const clock=recordTime(date.rest);  // дата обязательно извлечена первой
+    if(clock.time){const repeat=recordTime(clock.rest);if(repeat.time===clock.time)clock.rest=repeat.rest;}
     const folders=[...new Set(mentionedFolders(segment))];
     const routes=[...new Set(calendarRoutes(segment))];
     const rawTitle=clock.rest.replace(calendarPattern,' ').replace(knownFolderPattern,' ').replace(/\s+/g,' ').trim();

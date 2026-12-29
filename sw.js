@@ -1,6 +1,6 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '0.7.3'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '0.7.4'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
 const SHELL = [
   './',
@@ -52,6 +52,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // API провайдера и прочее — мимо кэша
+  if (url.searchParams.has('odis-check')) return; // всегда проверяем свежую версию с сети
 
   // Страница: сначала сеть (чтобы обновления приходили), без сети — из кэша.
   if (req.mode === 'navigate') {
@@ -63,14 +64,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Файлы оболочки: из кэша сразу, в фоне — обновление.
-  e.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      const net = fetch(req)
-        .then((res) => { if (res.ok) cache.put(req, res.clone()); return res; })
-        .catch(() => cached);
-      return cached || net;
-    }),
-  );
+  // Versioned shell is immutable: don't mix new JS into an old cache.
+  e.respondWith(caches.open(CACHE).then(async cache => {
+    const cached = await cache.match(req, { ignoreSearch:true });
+    if (cached) return cached;
+    return fetch(req);
+  }));
 });

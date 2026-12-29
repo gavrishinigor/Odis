@@ -683,3 +683,28 @@ html[data-platform="ios"] #app .quick-dock {
 #app .month-agenda-panel .card,
 #app .month-agenda-panel .card:last-child {border:1px solid #a9caff35;border-radius:15px;padding:9px 10px;background:linear-gradient(160deg,#6089bc14,#6283af07);box-shadow:inset 0 1px 0 #ffffff09;min-height:68px}
 #app .month-agenda-panel .card.done {opacity:.8}
+
+/* Installed iPhone: the physical frame can exceed visualViewport by the
+   native status area. Anchor the nav to the bottom of the complete frame. */
+html[data-platform="ios"][data-mode="standalone"],html[data-platform="ios"][data-mode="standalone"] body {
+  height:var(--odis-visible-height,100dvh);min-height:0;
+}
+html[data-platform="ios"][data-mode="standalone"] #app {
+  height:var(--odis-visible-height,100dvh);--nav-bottom:10px;
+}
+html[data-platform="ios"][data-mode="standalone"] #app .quick-dock {
+  position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;
+}
+html[data-platform="ios"][data-mode="standalone"] #sheet {position:absolute;bottom:0}
+#sheet,#modal,#snackbar,#settingsMenu {
+  color-scheme:dark;--text:#f6f9ff;--text-2:#b2c8e3;--text-3:#819dbf;
+  --strong-rgb:15 36 69;--glass-rgb:17 46 89;--acc:#83c5ff;--acc-ink:#0b2548;
+  --edge:#96b9e44d;--pane-edge:#96b9e44d;--chip:#284772;--surface:#10294e;
+  --quiet:#b0d6ff;--ring:#8fb1d8;--hi:#ffffff16;--danger:#ff9e96;
+  color:var(--text);background:linear-gradient(153deg,#1b3c69,#0d2141 78%);
+  border-color:var(--edge);
+}
+#sheet .field input,#sheet .field textarea,#sheet .field select {
+  background:#1b3a61;border-color:#82a9d34d;color:#f6f9ff;
+}
+#sheet .btn.primary,#modal .btn.primary {background:#83c5ff;color:#0b2548}
