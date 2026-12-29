@@ -664,10 +664,14 @@ html {background:#07132d}
 /* ODIS 1.0: a single visible frame. All overlays are anchored to the
    same frame, so the software keyboard is never subtracted twice. */
 html,body {height:100%;min-height:0;overflow:hidden;overscroll-behavior:none;background:#091931}
+html[data-platform="ios"] {height:var(--odis-visible-bottom,100dvh)}
 body {--frame-safe-top:max(0px,calc(var(--sat) - var(--odis-visible-top,0px)));position:fixed;inset:auto 0 auto;top:var(--odis-visible-top,0px);height:var(--odis-visible-height,100dvh);width:100%;overflow:hidden}
 #app {height:100%;min-height:0;--nav-bottom:max(6px,calc(var(--sab) - 10px));--dock-space:calc(76px + var(--nav-bottom))}
 html[data-platform="ios"] #app {--nav-bottom:6px}
 html[data-platform="ios"][data-mode="standalone"] #app {--nav-bottom:max(20px,calc(var(--sab) - 10px))}
+/* If WebKit already excludes a native bottom region, the dock must
+   stay just inside the painted viewport, not the physical screen. */
+html[data-platform="ios"][data-mode="standalone"][data-native-gap="true"] #app {--nav-bottom:6px}
 #app .quick-dock {position:absolute;top:auto;bottom:0;left:0;right:0;width:100%;transform:none;padding-bottom:var(--nav-bottom)}
 #app .month-view .month-agenda-panel {padding-bottom:var(--dock-space)}
 #app .main-view,#app[data-screen="home"] .main-view {padding-bottom:calc(var(--dock-space) + 12px)}

@@ -135,7 +135,8 @@ export const plural = (n, one, few, many) => {
 // One visual frame for the app and all overlays. Never treat a moving
 // keyboard as a second bottom inset; keep the keyboard state until the
 // viewport has recovered, even after blur. The iPhone Home Screen mode
-// may omit the native status area from visualViewport when at rest.
+// can report a shorter visual viewport than the physical display. Never
+// expand interactive content into the unpaintable native area.
 export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,innerHeight,screenWidth,screenHeight,portrait=true,editing=false,restingHeight=0,wasKeyboard=false}) {
   const phone = platform === 'ios' && mode === 'standalone' && Math.min(screenWidth,screenHeight) <= 600;
   const physical = phone ? (portrait ? Math.max(screenWidth,screenHeight) : Math.min(screenWidth,screenHeight)) : 0;
@@ -144,8 +145,10 @@ export function viewportFrame({platform,mode,visibleHeight,visibleOffset=0,inner
   const baseline = Math.max(restingHeight || 0, innerHeight || 0, physical, visible);
   const keyboard = (editing || wasKeyboard) && baseline - visible > (wasKeyboard ? 75 : 110);
   if (keyboard) return {height:visible,top,bottom:top+visible,keyboard};
-  const height = phone && physical - visible <= 110 ? Math.max(visible, physical) : visible;
-  return {height,top:0,bottom:height,keyboard:false};
+  // The two WebKit viewport measurements can disagree after a keyboard
+  // dismissal. In Home Screen mode choose their common usable extent.
+  const available = phone && innerHeight > 0 ? Math.min(visible, innerHeight) : visible;
+  return {height:available,top:0,bottom:available,keyboard:false};
 }
 
 export function isTextEditor(el) {

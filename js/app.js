@@ -742,6 +742,12 @@ function measureViewport() {
   keyboardOpen = frame.keyboard;
   if (!keyboardOpen && !editing) restingHeight = frame.height;
   root.dataset.keyboard = String(keyboardOpen);
+  // iOS may reserve part of its physical display outside the web viewport.
+  // That gap is not usable by interactive controls and must not be added back.
+  const physicalHeight = portrait ? Math.max(screen.width,screen.height) : Math.min(screen.width,screen.height);
+  const nativeGap = root.dataset.platform === 'ios' && root.dataset.mode === 'standalone' &&
+    !keyboardOpen && physicalHeight - frame.bottom > 35;
+  root.dataset.nativeGap = String(nativeGap);
   root.style.setProperty('--odis-visible-height', `${Math.round(frame.height)}px`);
   root.style.setProperty('--odis-visible-top', `${Math.round(frame.top)}px`);
   root.style.setProperty('--odis-visible-bottom', `${Math.round(frame.bottom)}px`);
