@@ -601,3 +601,110 @@ html { background: var(--outside); }
   #app[data-screen="home"]::before { background: var(--surface); }
   .add-toggle { background: var(--fab); }
 }
+
+/* 0.7 — единый рабочий стол; направление утверждено по референсам 4 + 5. */
+#app {
+  --frame: 570px;
+  --text: #f6f9ff; --text-2: #a6bad4; --text-3: #899fbd; --quiet: #a7caef;
+  --acc: #9cd7ff; --acc-ink: #10244f; --edge: #759dc344; --pane-edge: #95bbec2b;
+  --chip: #3e659044; --ring: #91a8ca; --surface: #10274c; --pane: #10274c;
+  --fab: #f8faff; --on-fab: #111723; --depth: #040f2960; --glass-rgb: 17 46 89; --strong-rgb: 15 36 69;
+  position:relative; height:100vh; height:100dvh; min-height:0; max-width:var(--frame); margin:0 auto;
+  overflow:hidden; display:flex; flex-direction:column; padding:0; border:0; border-radius:0; color:var(--text);
+  color-scheme:dark;
+}
+#app[data-screen="month"], #app[data-screen="home"], #app[data-screen="detail"], .bg.photo ~ #app[data-screen="home"] {
+  --frame:570px;background:
+    radial-gradient(ellipse 100% 42% at 100% 61%,#26b4f2 0%,transparent 83%),
+    radial-gradient(ellipse 100% 57% at 0% 53%,#095be6 0%,transparent 80%),
+    linear-gradient(155deg,#060d26 0%,#0c2459 28%,#0f4caa 57%,#1281dd 73%,#091931 100%);
+}
+#app[data-screen="month"]::before,#app[data-screen="month"]::after,#app[data-screen="home"]::before {display:none}
+#app[data-screen="month"] .settings-anchor {display:none}
+#app .day-layer {display:none}
+#app .main-view,#app[data-screen="home"] .main-view {width:100%; min-height:0; flex:1 1 auto; overflow-y:auto; padding:calc(18px + var(--sat)) max(24px,var(--sar)) calc(105px + var(--sab)) max(24px,var(--sal))}
+#app[data-screen="month"] .main-view {padding:0; overflow:hidden; display:flex; flex-direction:column}
+#app .month-view {height:100%; min-height:0; grid-template-columns:none; display:flex; flex-direction:column; gap:0; padding:0; animation:none}
+#app .month-view > .month-panel:first-child {flex:0 0 auto; background:none; border:none; border-radius:0; box-shadow:none; padding:calc(11px + var(--sat)) max(23px,var(--sar)) 0 max(23px,var(--sal))}
+#app .month-bar {margin-bottom:5px; padding:0; gap:2px}
+#app .month-bar h2 {font:650 clamp(20px,5.6vw,26px)/1.2 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif; letter-spacing:-.95px; color:#f6f9ff}
+#app .month-arrow {flex:0 0 44px; min-height:44px; border:none; background:none; color:#dae8ff; font-size:27px}
+#app .month-weekdays {margin:3px 0 2px; color:#a9c0e0; font-size:12px; font-weight:500}
+#app .month-grid,#app .month-weekdays {gap:0; grid-template-columns:repeat(7,minmax(0,1fr))}
+#app .month-day {position:relative; display:grid; place-items:center; align-content:center; grid-template-rows:1fr; min-height:0; height:clamp(31px,4.7dvh,43px); background:transparent; color:#fff; box-shadow:none; border:0; padding:0; border-radius:0}
+#app .month-day .month-number {display:grid; place-items:center; border-radius:50%; width:32px; height:32px; font-size:16px; font-weight:500}
+#app .month-day[aria-pressed="true"] .month-number {color:#10244f;background:#fff;font-weight:700;box-shadow:0 4px 11px #021b6740}
+#app .month-day[aria-current="date"]:not([aria-pressed="true"]) .month-number {outline:1px solid #a5caff80;outline-offset:-2px}
+#app .month-count {position:absolute; bottom:1px; left:50%; transform:translateX(-50%);min-width:0;width:4px;height:4px;background:#83e4fa;border-radius:50%;font-size:0;padding:0}
+#app .month-count[data-count="0"]{visibility:hidden}
+#app .month-day[aria-pressed="true"] .month-count {background:#86dfff}
+#app .month-count[data-has-note="true"]{background:#aff0af}
+#app .month-count[data-has-event="true"]{background:#ffb5cf}
+#app .month-blank {height:clamp(31px,4.7dvh,43px)}
+.day-summary {flex:0 0 auto; margin:0; padding:clamp(9px,2dvh,20px) max(25px,var(--sar)) clamp(12px,2.6dvh,25px) max(25px,var(--sal)); color:#d1e1fc}
+.day-summary>p {margin:0 0 8px;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.35px;color:#c1dcf8}
+.day-summary>h1 {margin:0;font:680 clamp(25px,4.1dvh,36px)/1.1 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;letter-spacing:-1.4px;color:#c5ddff;max-width:100%;overflow-wrap:break-word}
+.day-summary b {font-weight:700;color:#fff}
+#app .month-view .month-agenda-panel {
+  min-height:0; flex:1 1 auto; display:flex; flex-direction:column; overflow:hidden;
+  padding:clamp(15px,2.5dvh,23px) max(24px,var(--sar)) calc(92px + var(--sab)) max(24px,var(--sal));
+  border:0; border-radius:30px 30px 0 0; background:radial-gradient(ellipse at 92% -13%,#246da5 0%,#163e73 25%,transparent 69%),linear-gradient(158deg,#173f79 0%,#102c59 30%,#0c2042 66%,#091931 100%);
+  box-shadow:0 -11px 34px #08265659,inset 0 1px 0 #ffffff29;
+}
+#app .month-agenda-head {flex:0 0 auto; margin:0 0 5px; justify-content:space-between; align-items:center}
+#app .month-day-title {font:650 clamp(19px,5vw,23px)/1.15 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;letter-spacing:-.7px;color:#fff}
+#app .month-agenda-head .add-toggle {width:44px;height:44px;box-shadow:none;border:0;background:transparent;color:#d7e8ff;margin-left:auto}
+#app #monthAgenda {min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#app #monthAgenda::-webkit-scrollbar{display:none}
+#app .month-agenda-panel .list {display:flex;flex-direction:column;gap:0}
+#app .month-agenda-panel .card {display:flex;align-items:center;gap:5px;flex-shrink:0;border:0;border-radius:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:12px 0;border-bottom:1px solid #afcaff20;min-height:68px}
+#app .month-agenda-panel .card:last-child {border-bottom:0}
+#app .month-agenda-panel .card-title {font-size:17px;letter-spacing:-.35px;font-weight:550}
+#app .month-agenda-panel .card-body {padding:5px 0}
+#app .month-agenda-panel .meta {margin-top:4px;gap:4px}
+#app .month-agenda-panel .chip {padding:0;background:none;font-size:12px;font-weight:450;color:#a6bad4}
+#app .month-agenda-panel .chip svg{display:none}
+#app .month-agenda-panel .check-box {width:22px;height:22px;border:1.5px solid #91a8ca}
+#app .month-agenda-panel .check,#app .month-agenda-panel .note-mark {width:35px;height:44px;flex-basis:35px;justify-items:start}
+#app .agenda-time {margin-left:auto;flex-shrink:0;color:#d5e2f4;font-size:14px;font-weight:500;letter-spacing:-.15px}
+#app .month-empty {padding:15px 0;border:0;font-size:14px;color:#bacdea}
+#app .month-agenda-panel .done-label {margin-top:14px;color:#b2c4dd;font-size:12px}
+#app .quick-dock {position:absolute;z-index:8;bottom:var(--keyboard,0px);width:100%;padding:0 max(18px,var(--sar)) calc(13px + var(--sab)) max(18px,var(--sal));gap:7px;align-items:stretch}
+#app .capture-menu {pointer-events:auto}
+#app .capture-menu .dock-row,#app .quick-dock .dock-status {background:#10274cf5;border-color:#95bbec44}
+#app .quick-dock .dock-status {font-size:13px;padding:9px 12px;margin:0;color:#e3eeff}
+#app .odis-nav {display:flex;align-items:center;justify-content:space-around;gap:2px;min-height:66px;padding:7px 7px;border-radius:36px;background:linear-gradient(145deg,#263f66f5,#142b4df5);border:1px solid #95bbec2b;box-shadow:0 9px 24px #040f2970,inset 0 1px 0 #ffffff0c;pointer-events:auto}
+#app .nav-tab {flex:1 1 0;min-width:0;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;background:none;border:0;color:#b2c4dd;font-size:11px;white-space:nowrap;font-weight:500}
+#app .nav-tab[aria-current="page"] {color:#fff}
+#app .nav-tab[aria-current="page"] svg {color:#7cbcff}
+#app .nav-tab svg {width:21px;height:21px;stroke-width:1.6;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#app .odis-nav .mic-btn {position:relative;display:grid;place-items:center;width:52px;height:52px;flex:0 0 52px;padding:0;border:0;border-radius:50%;background:#f8faff;color:#111723;box-shadow:0 3px 18px #0003}
+#app .odis-nav .mic-btn[data-state="rec"]{background:#d9483a;color:white}
+#app .odis-nav .mic-btn .mic-ico rect {fill:none;stroke:currentColor}
+#app .odis-nav .mic-btn .stop-ico rect {fill:currentColor;stroke:none}
+#app .odis-nav .mic-btn svg {width:24px;height:24px;stroke-width:1.7}
+#app .capture-actions {display:none}
+#app .detail-heading {color:white}
+html {background:#07132d}
+.bg:not(.photo) {background:#07132d}
+#rain{display:none}
+@media (max-height:750px) {
+  #app .month-view > .month-panel:first-child {padding-top:calc(3px + var(--sat))}
+  #app .month-day,#app .month-blank {height:clamp(29px,4.4dvh,36px)}
+  #app .month-day .month-number {width:29px;height:29px}
+  #app .day-summary {padding-top:8px;padding-bottom:15px}
+  #app .day-summary h1 {font-size:clamp(23px,3.9dvh,29px)}
+  #app .day-summary p {margin-bottom:5px}
+  #app .month-agenda-panel {padding-top:14px !important;}
+}
+@media (min-width:760px) {
+  #app[data-screen="month"]{max-width:570px}
+}
+
+#app .month-day[data-outside=true] .month-number {color:#8aa3c5}
+#app .month-count[data-completed=true]{background:#9fdcae}
+#app .month-agenda-panel .chip:not(:last-child)::after{content:' ·';color:#a6bad4}
+
+#voiceReview {color-scheme:dark;--text:#f6f9ff;--text-2:#afc2dd;--surface:#11284d;--chip:#223f65;--edge:#769fcb66;--pane-edge:#95bbec44;--acc:#8fc9ff;--acc-ink:#10244f;--warn:#ffdcad;background:linear-gradient(155deg,#152f58,#091930);color:var(--text)}
+#voiceReview h2{font:680 24px/1.15 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;letter-spacing:-.6px}
+#voiceReview::backdrop{background:#06142bb3}

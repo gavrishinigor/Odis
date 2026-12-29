@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик задач и заметок">
-  <meta name="odis-version" content="0.6.0">
-  <meta name="theme-color" content="#182629">
+  <meta name="odis-version" content="0.7.0">
+  <meta name="theme-color" content="#07132d">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="ODIS">
@@ -22,7 +22,7 @@
   <div class="bg" id="bg" aria-hidden="true"></div>
   <div class="rain" id="rain" aria-hidden="true"></div>
 
-  <div id="app" class="app" data-screen="home">
+  <div id="app" class="app" data-screen="month">
     <div class="day-layer" id="dayLayer" aria-hidden="true"></div>
     <div class="settings-anchor" id="settingsAnchor">
       <button id="openSettings" class="app-gear" type="button" aria-label="Настройки" aria-expanded="false" aria-controls="settingsMenu">
@@ -37,7 +37,7 @@
 
     <main class="main-view" id="lists">
       <section id="homeView" aria-label="Главная">
-        <header class="identity"><span class="identity-mark" aria-hidden="true">O</span><div><h1 tabindex="-1" id="homeTitle">ODIS</h1><p>Личный планировщик</p></div></header>
+        <header class="identity"><span class="identity-mark" aria-hidden="true">O</span><div><h1 tabindex="-1" id="homeTitle">Задачи и списки</h1><p>ODIS</p></div></header>
         <nav id="planRoutes" aria-label="План"></nav>
         <h2 class="folder-heading" id="folderHeading">Мои списки</h2>
         <nav id="folderRoutes" aria-labelledby="folderHeading"></nav>
@@ -63,8 +63,11 @@
           </div>
           <div class="month-grid" id="monthDays" role="group" aria-labelledby="monthTitle"></div>
         </div>
+        <section class="day-summary" aria-live="polite"><p id="selectedDayLabel"></p><h1 id="daySummary"></h1></section>
         <section class="month-panel month-agenda-panel" aria-labelledby="monthDayTitle">
-          <div class="month-agenda-head"><h2 class="month-day-title" id="monthDayTitle" aria-live="polite"></h2><button type="button" class="month-today" id="monthToday">Сегодня</button></div>
+          <div class="month-agenda-head"><h2 class="month-day-title" id="monthDayTitle" aria-live="polite"></h2>      <button id="addToggle" class="add-toggle" type="button" aria-label="Написать задачу или заметку" aria-expanded="false" aria-controls="captureMenu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+      </button><button type="button" class="month-today" id="monthToday" hidden>Сегодня</button></div>
           <div id="monthAgenda" role="region" aria-labelledby="monthDayTitle"></div>
         </section>
       </section>
@@ -73,13 +76,9 @@
     <footer class="quick-dock" id="dock">
       <p class="dock-status" id="dockStatus" role="status" aria-live="polite"></p>
       <div class="capture-menu" id="captureMenu" hidden>
-        <div class="capture-actions">
+        <div class="capture-actions" hidden>
           <button class="capture-write glass-strong" id="captureWrite" type="button" aria-expanded="false" aria-controls="dockForm">Написать</button>
-          <button class="mic-btn" id="micBtn" type="button" aria-label="Надиктовать" data-state="idle">
-            <svg class="mic-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-            <svg class="stop-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg>
-            <span class="spin" aria-hidden="true"></span><span class="pulse" aria-hidden="true"></span>
-          </button>
+
         </div>
         <form class="dock-row glass-strong" id="dockForm" autocomplete="off" hidden>
           <label class="sr-only" for="dockInput">Задача или заметка</label>
@@ -89,9 +88,12 @@
           </button>
         </form>
       </div>
-      <button id="addToggle" class="add-toggle" type="button" aria-label="Добавить" aria-expanded="false" aria-controls="captureMenu">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-      </button>
+
+    <nav class="odis-nav" aria-label="Навигация"><button class="nav-tab" type="button" id="navToday"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z"/></svg><span>Сегодня</span></button><button class="nav-tab" type="button" id="navCalendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7 3v4m10-4v4M3 11h18"/></svg><span>Календарь</span></button>          <button class="mic-btn" id="micBtn" type="button" aria-label="Надиктовать" data-state="idle">
+            <svg class="mic-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+            <svg class="stop-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg>
+            <span class="spin" aria-hidden="true"></span><span class="pulse" aria-hidden="true"></span>
+          </button><button class="nav-tab" type="button" id="navTasks"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m7 9 2 2 3-4m2 3h3M7 15h3m4 0h3"/></svg><span>Задачи</span></button><button class="nav-tab" type="button" id="navProfile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg><span>Профиль</span></button></nav>
     </footer>
   </div>
 
@@ -142,7 +144,7 @@
       <p id="voiceCompletion" hidden></p>
       <fieldset id="voiceFields" class="form">
         <div class="field-row">
-          <label class="field"><span>Тип</span><select name="kind"><option value="task">Задача</option><option value="note">Заметка</option></select></label>
+          <label class="field"><span>Тип</span><select name="kind"><option value="task">Задача</option><option value="note">Заметка</option><option value="event">Встреча / событие</option><option value="reminder">Напоминание</option></select></label>
           <label class="field"><span>Папка</span><select name="folder"></select></label>
         </div>
         <label class="field"><span>Название</span><textarea name="title" rows="2" required></textarea></label>

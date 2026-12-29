@@ -9,6 +9,88 @@ export function pickMime() {
   return '';
 }
 
+// Safari/Chrome may expose an OS speech recognizer even without an API key.
+// Do not open a keyboard automatically: the mic itself triggers recognition.
+export const nativeSpeechSupported = () =>
+  typeof (globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition) === 'function';
+
+export class NativeSpeechRecorder {
+  constructor({ onEnd = () => {}, Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition } = {}) {
+    this.Recognition = Recognition;
+    this.onEnd = onEnd;
+    this.active = false;
+    this.result = null;
+    this.finalText = '';
+    this.interimText = '';
+  }
+
+  start() {
+    if (!this.Recognition) throw new Error('Распознавание речи недоступно в этом браузере');
+    const recognition = this.recognition = new this.Recognition();
+    recognition.lang = 'ru-RU';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    this.active = true;
+    this.result = null;
+    this.finalText = '';
+    this.interimText = '';
+    this.promise = new Promise(resolve => { this.resolve = resolve; });
+    recognition.onresult = (event) => {
+      let final = '', interim = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) final += ' ' + result[0].transcript;
+        else interim += ' ' + result[0].transcript;
+      }
+      this.finalText = final.trim();
+      this.interimText = interim.trim();
+    };
+    recognition.onerror = (event) => {
+      const errors = {
+        'not-allowed': 'Нет разрешения на распознавание речи. Разрешите доступ к микрофону и распознаванию речи в настройках браузера.',
+        'service-not-allowed': 'Распознавание речи отключено в браузере или системе (проверьте Siri и диктовку).',
+        'audio-capture': 'Микрофон недоступен.',
+        'network': 'Нет связи со службой распознавания речи браузера.',
+        'no-speech': 'Ничего не расслышал — попробуйте ещё раз.',
+        'language-not-supported': 'Браузер не поддерживает русское распознавание речи.',
+        'aborted': 'Запись отменена.',
+      };
+      this.finish({ text: this.finalText, error: errors[event.error] || 'Не удалось распознать речь.' });
+    };
+    recognition.onend = () => this.finish({ text: this.finalText || this.interimText });
+    try { recognition.start(); } catch (error) { this.active = false; throw error; }
+  }
+
+  finish(result) {
+    if (this.result !== null) return;
+    clearTimeout(this.stopTimer);
+    this.active = false;
+    this.result = result;
+    this.resolve(result);
+    this.onEnd();
+  }
+
+  stop() {
+    if (!this.result && this.active) {
+      this.stopTimer = setTimeout(() => {
+        try { this.recognition.abort(); } catch { /* уже остановлено */ }
+        this.finish({ text: this.finalText || this.interimText, error: 'Распознавание не ответило вовремя.' });
+      }, 3000);
+      try { this.recognition.stop(); } catch { this.finish({ text: this.finalText || this.interimText }); }
+    }
+    return this.promise;
+  }
+
+  cancel() {
+    if (!this.active) return;
+    this.recognition.onend = null;
+    this.recognition.onerror = null;
+    try { this.recognition.abort(); } catch { /* уже остановлено */ }
+    this.finish({ text: '', error: 'Запись отменена.' });
+  }
+}
+
 export const voiceSupported = () =>
   typeof MediaRecorder !== 'undefined' && Boolean(globalThis.navigator?.mediaDevices?.getUserMedia);
 

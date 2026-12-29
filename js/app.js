@@ -3,7 +3,7 @@ import * as S from './core/store.js';
 import { addDays, formatRelative, fromISO, monthGrid, shiftMonth, toISO } from './core/dates.js';
 import { interpret, prepareVoiceDrafts } from './core/assistant.js';
 import { brainReady, REASON_TEXT } from './core/brain.js';
-import { Recorder, transcribe, voiceSupported, micErrorText } from './voice.js';
+import { Recorder, NativeSpeechRecorder, nativeSpeechSupported, transcribe, voiceSupported, micErrorText } from './voice.js';
 import { h, svg, ICONS, snackbar, hideSnack, status, safeStorage, plural } from './ui.js';
 import { FOLDERS, validFolder } from './core/folders.js';
 import { openSettings } from './settings.js';
@@ -18,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 const app = {
   state: S.load(storage),
   secrets: S.loadSecrets(storage),
-  view: 'home',
+  view: 'month',
   storage,
   today: () => toISO(new Date()),
   persist(next = app.state) {
@@ -79,7 +79,7 @@ let midnightTimer = null;
 function checkDay() {
   const t = app.today();
   let moved;
-  if (app.state.lastDay !== t || app.state.tasks.some((task) => task.kind !== 'note' && !task.done && task.due < t)) {
+  if (app.state.lastDay !== t || app.state.tasks.some((task) => task.kind !== 'note' && !['event', 'reminder'].includes(task.entryType) && !task.done && task.due < t)) {
     const saved = commitTasks((next) => { moved = S.rollover(next, t); });
     if (saved && moved) snackbar(`Перенесено на сегодня: ${moved} ${plural(moved, 'задача', 'задачи', 'задач')}`);
   }
@@ -98,9 +98,12 @@ function render() {
   const folder = folderForView(view);
   $('app').dataset.screen = home || view === 'month' ? view : 'detail';
   $('homeView').hidden = !home;
-  $('dayLayer').hidden = !home;
-  $('detailHead').hidden = home;
-  $('monthVoice').hidden = view !== 'month';
+  $('dayLayer').hidden = true;
+  $('detailHead').hidden = home || view === 'month';
+  $('monthVoice').hidden = true;
+  $('navToday').setAttribute('aria-current', view === 'month' && selectedDate === t ? 'page' : 'false');
+  $('navCalendar').setAttribute('aria-current', view === 'month' && selectedDate !== t ? 'page' : 'false');
+  $('navTasks').setAttribute('aria-current', view !== 'month' ? 'page' : 'false');
   $('topTitle').textContent = folder ? FOLDERS[folder] : { today: 'Сегодня', soon: 'Ближайшие дни', done: 'Готово', month: 'Личная панель' }[view] || '';
   for (const sec of document.querySelectorAll('.view')) sec.hidden = sec.dataset.view !== (folder ? 'folder' : view);
   if (home) renderHome(t);
@@ -117,8 +120,7 @@ function renderHome(t) {
   const open = S.todayOpen(app.state, t);
   const button = (view, title, icon, n = 0) => h('button.route', { type: 'button', dataset: { route: view } },
     svg(icon), h('span.route-label', {}, title), n ? h('span.route-count', { 'aria-label': `Записей: ${n}` }, n) : null);
-  $('planRoutes').replaceChildren(button('today', 'Сегодня', 'cal', open.length), button('soon', 'Ближайшие дни', 'clock'),
-    button('month', 'Календарь', 'cal'));
+  $('planRoutes').replaceChildren(button('soon', 'Ближайшие дни', 'clock'), button('done', 'Выполненные', 'check'), button('month', 'Календарь', 'cal'));
   $('folderRoutes').replaceChildren(...Object.entries(FOLDERS).map(([id, title]) => button(`folder-${id}`, title, folderIcons[id])));
   const times = open.filter((item) => item.time).slice(0, 3);
   $('dayLayer').replaceChildren(h('p', {}, 'Сегодня'), ...times.map((item) => h('div', {}, h('span', {}, item.title), h('time', { datetime: item.time }, item.time))));
@@ -200,26 +202,52 @@ function renderMonth(today) {
   const focused = grid.contains(document.activeElement);
   const monthTitle = capitalize(monthFormat.format(fromISO(selectedDate)).replace(/\s+г\.$/u, ''));
   if ($('monthTitle').textContent !== monthTitle) $('monthTitle').textContent = monthTitle;
-  grid.replaceChildren(...monthGrid(selectedDate).map((date) => {
-    if (!date) return h('span.month-blank', { 'aria-hidden': 'true' });
-    const count = days.get(date)?.length || 0;
+  const cells = monthGrid(selectedDate);
+  const first = cells.findIndex(Boolean);
+  const firstDate = cells[first];
+  grid.replaceChildren(...cells.map((date, index) => {
+    const outside = !date;
+    date ||= addDays(firstDate, index - first);
+    const pending = days.get(date)?.length || 0;
+    const completedCount = app.state.tasks.filter(x => x.done && x.due === date).length;
+    const count = pending + completedCount;
     return h('button.month-day', {
-      type: 'button', dataset: { date }, tabindex: date === selectedDate ? 0 : -1,
+      type: 'button', dataset: { date, outside: String(outside) }, tabindex: date === selectedDate ? 0 : -1,
       'aria-pressed': String(date === selectedDate), 'aria-current': date === today ? 'date' : null,
       'aria-label': `${dayFormat.format(fromISO(date))}, ${count} ${plural(count, 'запись', 'записи', 'записей')}`,
-    }, h('span.month-number', {}, Number(date.slice(-2))), h('span.month-count', { 'aria-hidden': 'true' }, count || ''));
+    }, h('span.month-number', {}, Number(date.slice(-2))), h('span.month-count', { 'aria-hidden': 'true', dataset: { count, completed: String(!pending && !!completedCount), hasNote: String(days.get(date)?.some(x => x.kind === 'note') || false), hasEvent: String(days.get(date)?.some(x => x.entryType === 'event' || x.entryType === 'reminder') || false) } }, count || ''));
   }));
   const title = capitalize(dayFormat.format(fromISO(selectedDate)));
-  if ($('monthDayTitle').textContent !== title) $('monthDayTitle').textContent = title;
-  const items = days.get(selectedDate);
-  $('monthAgenda').replaceChildren(items
-    ? h('ul.list', { role: 'list' }, items.map((item) => card(item, today)))
-    : h('p.month-empty', {}, 'На этот день записей нет.'));
+  const isToday = selectedDate === today;
+  $('selectedDayLabel').textContent = title;
+  $('monthDayTitle').textContent = isToday ? 'План на сегодня' : 'План на день';
+  const items = days.get(selectedDate) || [];
+  const completed = app.state.tasks.filter(x => x.done && x.due === selectedDate);
+  const taskCount = items.filter(x => x.kind !== 'note' && !x.entryType).length;
+  const eventCount = items.filter(x => x.entryType === 'event').length;
+  const reminderCount = items.filter(x => x.entryType === 'reminder').length;
+  const noteCount = items.filter(x => x.kind === 'note').length;
+  const parts = [];
+  if (taskCount) parts.push(h('b', {}, taskCount + ' ' + plural(taskCount, 'задача', 'задачи', 'задач')));
+  for (const [n, labels] of [[eventCount,['встреча','встречи','встреч']],[reminderCount,['напоминание','напоминания','напоминаний']],[noteCount,['заметка','заметки','заметок']]]) { if (n) { if (parts.length) parts.push(' · '); parts.push(h('b', {}, n + ' ' + plural(n,...labels))); } }
+  $('daySummary').replaceChildren(h('b', {}, isToday ? 'Привет!' : 'Ваш план'), h('br'), ...(parts.length ? [isToday ? 'Сегодня ' : 'На день ', ...parts, '.'] : ['Свободный день.']));
+  $('navToday').setAttribute('aria-current', isToday ? 'page' : 'false');
+  $('navCalendar').setAttribute('aria-current', !isToday ? 'page' : 'false');
+  const agendaParts = [];
+  const cal = calStatus();
+  if (cal.enabled && cal.authNeeded && cal.pending) agendaParts.push(h('div.banner.glass', {},
+    h('p', {}, 'Google Календарь: требуется вход'),
+    h('button', {type:'button', onclick: () => reauth().then(() => snackbar('Календарь обновлён')).catch(e => status(e.message, {error:true}))}, 'Войти')));
+  if (items.length) agendaParts.push(h('ul.list', { role:'list' }, items.map(item => card(item, today, { agenda:true }))));
+  else if (!completed.length) agendaParts.push(h('p.month-empty', {}, 'На этот день записей нет.'));
+  if (completed.length) agendaParts.push(h('h2.group-title.done-label', {}, 'Выполнено · ' + completed.length), h('ul.list', {role:'list'}, completed.map(item => card(item,today,{agenda:true}))));
+  $('monthAgenda').replaceChildren(...agendaParts);
   if (focused) grid.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
 }
 
 function selectDay(date, focus = false) {
   selectedDate = date;
+  $('monthAgenda').scrollTop = 0;
   renderMonth(app.today());
   if (focus) $('monthDays').querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
 }
@@ -253,10 +281,11 @@ function chip(icon, text, cls = '') {
   return c;
 }
 
-function card(task, t, { folder = false } = {}) {
+function card(task, t, { folder = false, agenda = false } = {}) {
   const meta = [];
   const note = task.kind === 'note';
-  if (task.time) meta.push(chip('clock', task.time));
+  if (task.time && !agenda) meta.push(chip('clock', task.time));
+  if (agenda) meta.push(chip(null, task.kind === 'note' ? 'Заметка' : task.entryType === 'event' ? 'Встреча' : task.entryType === 'reminder' ? 'Напоминание' : 'Задача'));
   if (task.due && folder) meta.push(chip('cal', formatRelative(task.due, t)));
   if (!folder && validFolder(task.folder)) meta.push(chip(null, FOLDERS[task.folder]));
   if (task.object) meta.push(chip('pin', task.object));
@@ -278,6 +307,7 @@ function card(task, t, { folder = false } = {}) {
     h('p.card-title', {}, task.title),
     meta.length ? h('div.meta', {}, meta) : null);
   li.append(check, body);
+  if (agenda && task.time) li.append(h('time.agenda-time', { datetime: task.time }, task.time));
   return li;
 }
 
@@ -302,7 +332,7 @@ function openSheet(id) {
   if (!task) return;
   sheetId = id;
   const isNote = task.kind === 'note';
-  $('sheetTitle').textContent = isNote ? 'Заметка' : 'Задача';
+  $('sheetTitle').textContent = isNote ? 'Заметка' : task.entryType === 'event' ? 'Встреча' : task.entryType === 'reminder' ? 'Напоминание' : 'Задача';
   $('fTitle').maxLength = isNote ? 2000 : 200;
   $('fTitle').value = task.title;
   $('fDue').required = !isNote;
@@ -370,11 +400,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 
 // Ключ `home` занят главной; папка «Дом» хранится и открывается как `folder-home`.
 function go(view) {
+  if (view === 'today') { selectedDate = app.today(); view = 'month'; }
   const previous = app.view;
   app.view = view;
   render();
   window.scrollTo({ top: 0 });
-  $(view === 'home' ? 'homeTitle' : 'topTitle').focus({ preventScroll: true });
+  if (view !== 'month') $(view === 'home' ? 'homeTitle' : 'topTitle').focus({ preventScroll: true });
   if ((previous === 'home' && view === 'month' || previous === 'month' && view === 'home')
     && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     $(view === 'month' ? 'view-month' : 'homeView').animate?.([
@@ -387,50 +418,16 @@ $('homeView').addEventListener('click', (e) => {
   const route = e.target.closest('button[data-route]')?.dataset.route;
   if (route) go(route);
 });
-$('goHome').addEventListener('click', () => go('home'));
+$('goHome').addEventListener('click', () => go('month'));
+$('navToday').addEventListener('click', () => { selectedDate = app.today(); go('month'); });
+$('navCalendar').addEventListener('click', () => go('month'));
+$('navTasks').addEventListener('click', () => go('home'));
+$('navProfile').addEventListener('click', () => {
+  if (openingMic || mic.dataset.state !== 'idle') return;
+  showCapture(false); openSettings(app, 'main');
+});
 $('fFolder').replaceChildren(h('option', { value: '' }, 'Без списка'),
   ...Object.entries(FOLDERS).map(([id, name]) => h('option', { value: id }, name)));
-
-// Свайп переключает только главную и календарь, включая жест, начатый поверх кнопки дня.
-let swipe = null;
-const swipeSurface = $('app');
-const swipeRatio = 1.25;
-const swipeDistance = 44;
-swipeSurface.addEventListener('touchstart', (event) => {
-  swipe = null;
-  if (event.touches.length !== 1 || !['home', 'month'].includes(app.view)
-    || !$('captureMenu').hidden || !$('settingsMenu').hidden
-    || event.target.closest('#dock, .settings-anchor, input, textarea, select')) return;
-  const touch = event.touches[0];
-  if (app.view === 'month' && touch.clientX > 32) return;
-  swipe = { x: touch.clientX, y: touch.clientY, id: touch.identifier, view: app.view, horizontal: false };
-}, { passive: true });
-
-swipeSurface.addEventListener('touchmove', (event) => {
-  if (!swipe) return;
-  const touch = event.touches[0];
-  if (event.touches.length !== 1 || touch.identifier !== swipe.id) { swipe = null; return; }
-  const dx = (touch.clientX - swipe.x) * (swipe.view === 'home' ? -1 : 1);
-  const dy = Math.abs(touch.clientY - swipe.y);
-  if (!swipe.horizontal && dy > 12 && dy >= Math.abs(dx)) { swipe = null; return; }
-  if (dx > 12 && dx > swipeRatio * dy) swipe.horizontal = true;
-  if (swipe.horizontal && event.cancelable) event.preventDefault();
-}, { passive: false });
-
-swipeSurface.addEventListener('touchend', (event) => {
-  const start = swipe;
-  swipe = null;
-  if (!start || event.touches.length || app.view !== start.view) return;
-  const touch = Array.from(event.changedTouches).find((item) => item.identifier === start.id);
-  if (!touch) return;
-  const advance = start.view === 'home';
-  const dx = (touch.clientX - start.x) * (advance ? -1 : 1);
-  const dy = Math.abs(touch.clientY - start.y);
-  if (dx < swipeDistance || dx < swipeRatio * dy) return;
-  if (event.cancelable) event.preventDefault();
-  go(advance ? 'month' : 'home');
-}, { passive: false });
-swipeSurface.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
 
 // ---------- ввод текста и голос ----------
 const input = $('dockInput');
@@ -463,7 +460,7 @@ function textInput() {
   $('captureWrite').setAttribute('aria-expanded', 'true');
   input.focus();
 }
-$('addToggle').addEventListener('click', () => showCapture($('captureMenu').hidden, true));
+$('addToggle').addEventListener('click', (e) => { e.stopPropagation(); if ($('captureMenu').hidden) textInput(); else showCapture(false); });
 let voiceFromKeyboard = false;
 $('captureWrite').addEventListener('click', () => { voiceFromKeyboard = false; textInput(); });
 input.addEventListener('input', () => {
@@ -499,12 +496,8 @@ async function handleText(text, source) {
     if (!commitTasks((next) => { res = S.applyCommands(next, r.commands.map((c) => ({ ...c, source }))); })) return false;
     const single = res.added.length === 1 ? res.added[0] : null;
     const t = app.today();
-    if (single?.kind === 'note' && single.due < t) {
-      selectedDate = single.due;
-      go('month');
-    } else if (res.added.length && res.added.every((entry) => entry.due <= t)) go('today');
-    else if (res.added.length && res.added.every((entry) => entry.due > t)) go('soon');
-    else if (res.added.length) go('home');
+    if (single?.due) { selectedDate = single.due; go('month'); }
+    else if (res.added.length) go('month');
     else render();
     const parts = [];
     if (single) {
@@ -572,7 +565,7 @@ function displayVoiceDraft() {
   $('voiceQuestion').hidden = !conflicts.length && !draft.needsReview;
   $('voiceQuestion').textContent = conflicts.length
     ? `Уточните ${conflicts.map((field) => voiceLabels[field]).join(', ')}.`
-    : 'Во фразе несколько вариантов. Уточните запись перед сохранением.';
+    : 'Уточните тип и поля записи перед сохранением.';
   voiceFields.resolved.checked = false;
   voiceFields.resolved.required = draft.needsReview && !complete;
   $('voiceResolve').hidden = !voiceFields.resolved.required;
@@ -584,7 +577,7 @@ async function reviewVoice(text) {
   busy = true;
   status('Разбираю диктовку…', { ms: 0 });
   try {
-    const proposals = await prepareVoiceDrafts({ text, today: app.today(), settings: app.state.settings, secrets: app.secrets });
+    const proposals = await prepareVoiceDrafts({ text, today: app.today(), selectedDate: captureDate || (app.view === 'month' ? selectedDate : app.today()), settings: app.state.settings, secrets: app.secrets });
     if (!proposals.length) { status('Не удалось разобрать запись. Проверьте текст.', { error: true }); return false; }
     voiceBatch = { transcript: text, proposals, index: 0 };
     displayVoiceDraft();
@@ -603,7 +596,7 @@ $('voiceCancel').addEventListener('click', () => voiceDialog.close());
 voiceDialog.addEventListener('close', () => {
   voiceBatch = null;
   voiceFromKeyboard = false;
-  (app.view === 'month' ? $('monthVoice') : $('addToggle')).focus({ preventScroll: true });
+  $('micBtn').focus({ preventScroll: true });
 });
 voiceForm.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -611,17 +604,17 @@ voiceForm.addEventListener('submit', (e) => {
   const draft = voiceBatch.proposals[voiceBatch.index];
   const title = voiceFields.title.value.trim();
   if (draft.type !== 'done' && !title) { voiceFields.title.focus(); return; }
-  if (draft.type !== 'done' && draft.needsReview && title === draft.title) {
+  if (draft.type !== 'done' && draft.needsTitleReview && title === draft.title) {
     voiceFields.title.setCustomValidity('Уточните название, оставив выбранный вариант.');
     voiceFields.title.reportValidity();
     return;
   }
   const calendar = voiceFields.calendar.value;
   const command = draft.type === 'done' ? { type: 'done', query: draft.query } : {
-    type: 'add', title, kind: voiceFields.kind.value, due: voiceFields.due.value,
+    type: 'add', title, kind: voiceFields.kind.value === 'note' ? 'note' : 'task', entryType: voiceFields.kind.value, due: voiceFields.due.value,
     time: voiceFields.time.value || null, object: voiceFields.object.value, volume: voiceFields.volume.value,
     folder: validFolder(voiceFields.folder.value) ? voiceFields.folder.value : null,
-    calendar: calendar === 'default' ? null : calendar === 'true', source: 'voice', preserveEmptyTime: true,
+    calendar: calendar === 'default' ? (['event', 'reminder'].includes(voiceFields.kind.value) ? true : null) : calendar === 'true', source: 'voice', preserveEmptyTime: true,
   };
   const snap = snapshot();
   let result;
@@ -646,6 +639,9 @@ voiceForm.addEventListener('submit', (e) => {
 });
 
 const recorder = new Recorder();
+let speech = null;
+let captureMethod = null;
+let captureDate = null;
 let recTick = null;
 let recLimit = null;
 const MAX_REC_MS = 120000;
@@ -663,16 +659,30 @@ mic.addEventListener('click', async () => {
   if (busy || openingMic) return;
   if (mic.dataset.state === 'rec') { await finishRecording(); return; }
   if (mic.dataset.state !== 'idle') return;
-  if (input.value.trim()) { keyboardFallback(); return; }
   const ready = brainReady(app.state.settings, app.secrets);
-  if (!voiceSupported() || !ready.ok) { keyboardFallback(); return; }
+  if (!nativeSpeechSupported() && (!voiceSupported() || !ready.ok)) {
+    status('Голосовое распознавание недоступно. Включите Siri и диктовку или настройте сервис в «Мозг (ИИ)». Ручной ввод: «+» в плане дня.', { error: true, ms: 10000 });
+    return;
+  }
   openingMic = true;
+  captureDate = app.view === 'month' ? selectedDate : app.today();
+  // Если пользователь уже настроил и разрешил расшифровку через провайдера,
+  // используем её; иначе — распознавание речи самим браузером.
   try {
-    await recorder.start();
+    if (ready.ok && voiceSupported()) {
+      captureMethod = 'proxy';
+      await recorder.start();
+    } else {
+      captureMethod = 'native';
+      speech = new NativeSpeechRecorder({ onEnd: () => {
+        if (mic.dataset.state === 'rec') void finishRecording();
+      } });
+      speech.start(); // синхронно в обработчике нажатия для iOS
+    }
   } catch (e) {
     recorder.cancel();
-    keyboardFallback();
-    status(`${micErrorText(e)}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 8000 });
+    captureMethod = null;
+    status(micErrorText(e) + '. Проверьте разрешение микрофона в браузере.', { error: true, ms: 8000 });
     return;
   } finally {
     openingMic = false;
@@ -698,31 +708,41 @@ async function finishRecording() {
   setMic('busy');
   status('Расшифровываю…', { ms: 0 });
   try {
-    const rec = await recorder.stop();
-    if (!rec || rec.ms < 700 || !rec.blob.size) {
-      status('Слишком коротко — нажмите и говорите', { error: true });
-      return;
+    let text;
+    if (captureMethod === 'native') {
+      const result = await speech.stop();
+      if (result.error && !result.text) throw new Error(result.error);
+      text = result.text;
+      if (!text) throw new Error('Ничего не расслышал — попробуйте ещё раз');
+    } else {
+      const rec = await recorder.stop();
+      if (!rec || rec.ms < 700 || !rec.blob.size) {
+        status('Слишком коротко — нажмите и говорите', { error: true });
+        return;
+      }
+      text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
     }
-    const text = await transcribe({ blob: rec.blob, settings: app.state.settings, secrets: app.secrets });
     if (await reviewVoice(text)) {
       setMic('idle');
       showCapture(false);
+    } else {
+      // Сохраняем расшифрованный текст, но клавиатуру не открываем автоматически.
+      voiceFromKeyboard = true;
+      input.value = [input.value.trim(), text].filter(Boolean).join(' ');
+      input.dispatchEvent(new Event('input'));
+      showCapture(true);
+      $('dockForm').hidden = false;
+      $('captureWrite').setAttribute('aria-expanded', 'true');
     }
-    else { input.value = text; input.dispatchEvent(new Event('input')); keyboardFallback(); }
   } catch (e) {
     recorder.cancel();
-    keyboardFallback();
-    status(`${e.message}. «Написать» → микрофон клавиатуры.`, { error: true, ms: 9000 });
+    status(e.message + '. Попробуйте снова или используйте «+» в плане дня.', { error: true, ms: 9000 });
   } finally {
+    captureMethod = null;
+    captureDate = null;
+    speech = null;
     setMic('idle');
   }
-}
-
-function keyboardFallback() {
-  // Синхронно с нажатием: Safari не всегда открывает клавиатуру после await.
-  voiceFromKeyboard = true;
-  textInput();
-  status('Нажмите микрофон на клавиатуре iPhone. Микрофон ODIS настраивается в «Мозг (ИИ)».', { ms: 10000 });
 }
 
 // ---------- настройки ----------
@@ -742,7 +762,7 @@ $('settingsMenu').addEventListener('click', (e) => {
 });
 document.addEventListener('click', (e) => {
   if (!$('settingsAnchor').contains(e.target)) showSettingsMenu(false);
-  if (!dock.contains(e.target)) showCapture(false);
+  if (!dock.contains(e.target) && !$('addToggle').contains(e.target)) showCapture(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -756,7 +776,7 @@ function isStandalone() {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkDay(); scheduleSync(300); } });
-onCalChange(() => { if (app.view === 'today') render(); });
+onCalChange(() => { if (app.view === 'month') render(); });
 window.addEventListener('pageshow', (e) => { if (e.persisted) checkDay(); });
 window.addEventListener('storage', (e) => {
   if (e.key === S.STATE_KEY) { app.state = S.load(storage); render(); }

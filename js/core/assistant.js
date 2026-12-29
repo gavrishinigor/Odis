@@ -1,5 +1,6 @@
 // Оркестратор: фраза → правила → (если не поняли) ИИ → команды. Без ИИ/сети — «черновик» с сырым текстом.
 import { calendarRoutes, extractDate, extractTime, normalize, parse, splitDictation } from './rules.js';
+import { isISO } from './dates.js';
 import { askBrain, brainReady } from './brain.js';
 import { actionPhrase, inferFolder, mentionedFolders, parseNote, splitActions, takeFolder } from './folders.js';
 
@@ -31,7 +32,7 @@ export async function interpret({ text, today, settings, secrets, fetchImpl }) {
       const r = await askBrain({ settings, secrets, text: unknown.join('\n'), today, fetchImpl });
       if (r.ok) {
         usedBrain = true;
-        for (const c of r.commands) commands.push(c.type === 'add' ? { ...c, due: c.due || today, folder: inferFolder(c.title, c.object) } : c);
+        for (const c of r.commands) commands.push(c.type === 'add' ? { ...c, due: c.due || today, folder: c.folder === undefined ? inferFolder(c.title, c.object) : c.folder } : c);
       } else {
         brainError = r;
       }
@@ -56,7 +57,8 @@ function extractedValues(text, extract, field) {
 }
 
 // Разбор диктовки готовит предложения и не меняет хранилище.
-export async function prepareVoiceDrafts({ text, today, settings, secrets }) {
+export async function prepareVoiceDrafts({ text, today, selectedDate, settings, secrets, fetchImpl }) {
+  const fallbackDate = isISO(selectedDate) ? selectedDate : today;
   const phrase = normalize(text);
   if (!phrase) return [];
   const wholeNote = parseNote(phrase, today);
@@ -80,7 +82,7 @@ export async function prepareVoiceDrafts({ text, today, settings, secrets }) {
     const { text: body, folder } = takeFolder(part);
     const parsed = local || parse(body, today, { assumeTask: parts.length > 1 || actionPhrase(body) || body !== part });
     const commands = parsed.type === 'unknown'
-      ? (await interpret({ text: part, today, settings, secrets })).commands
+      ? (await interpret({ text: part, today, settings, secrets, fetchImpl })).commands
       : [parsed];
     for (const command of commands) {
       if (command.type === 'done') {
@@ -91,14 +93,15 @@ export async function prepareVoiceDrafts({ text, today, settings, secrets }) {
       drafts.push({
         ...command,
         segment: part,
-        kind: command.kind === 'note' ? 'note' : 'task',
+        kind: command.kind === 'note' ? 'note' : command.entryType || 'task',
         title: unresolvedAlternative || Object.values(hints).some(Boolean) ? part : command.title,
-        due: hints.due ? '' : dates[0] || sharedDate || command.due || today,
+        due: hints.due ? '' : dates[0] || sharedDate || (command.via === 'ai' && command.due !== today ? command.due : null) || fallbackDate,
         time: hints.time ? '' : command.time,
         folder: hints.folder ? '' : folders[0] || command.folder || folder || inferFolder(command.title, command.object),
-        calendar: hints.calendar ? '' : routes[0] ?? null,
+        calendar: hints.calendar ? '' : routes[0] ?? command.calendar ?? null,
         hints,
-        needsReview: unresolvedAlternative,
+        needsReview: unresolvedAlternative || Boolean(command.draft),
+        needsTitleReview: unresolvedAlternative,
       });
     }
   }

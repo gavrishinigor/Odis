@@ -248,7 +248,7 @@ function brainPage() {
     modelPicker('Модель для текста', 'model', b.chatModels, MODEL_HINTS,
       'По умолчанию openai/gpt-4o-mini — недорогая. Пометки «дешевле/дороже» — относительно неё; точные цены смотрите в кабинете ProxyAPI.'),
     modelPicker('Модель для голоса (расшифровка)', 'transcribeModel', b.transcribeModels, TRANSCRIBE_HINTS,
-      'Расшифровка у ProxyAPI есть (/audio/transcriptions). Если голос не заработает — диктуйте клавиатурой iPhone: поле ввода → значок микрофона.'),
+      'Расшифровка у ProxyAPI есть (/audio/transcriptions). Если ключ не настроен, центральный микрофон использует распознавание браузера. При недоступности распознавания настройте сервис или введите текст отдельно.'),
     h('div.block', {},
       h('p.help', {}, b.modelsFetchedAt ? `Список получен от провайдера: ${b.chatModels.length} моделей для текста.` : 'Список моделей ещё не получен — можно ввести название вручную.'),
       modelsMsg ? h(`div.plate.${modelsMsg.ok === null ? 'info' : modelsMsg.ok ? 'ok' : 'bad'}`, {}, modelsMsg.text) : null,

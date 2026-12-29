@@ -30,11 +30,14 @@ export const TOOLS = [
     type: 'function',
     function: {
       name: 'create_task',
-      description: 'Создать задачу в списке дел.',
+      description: 'Создать задачу, встречу, напоминание или заметку в плане.',
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Короткая формулировка задачи, глагол в начале.' },
+          title: { type: 'string', description: 'Короткое название задачи или встречи; у заметки сохраняй весь смысл и текст.' },
+          kind: { type: 'string', enum: ['task', 'event', 'note', 'reminder'], description: 'Тип: встреча/событие, заметка, напоминание или обычная задача.' },
+          folder: { type: 'string', enum: ['home', 'work', 'health', 'family', 'none'], description: 'Дом, работа, здоровье, близкие или без папки.' },
+          calendar: { type: 'boolean', description: 'Явно в Google Календарь (true) или только ODIS (false). Напоминания и события по умолчанию true.' },
           due: { type: 'string', description: 'Дата ГГГГ-ММ-ДД. Только если срок назван явно.' },
           time: { type: 'string', description: 'Время ЧЧ:ММ. Только если названо явно.' },
           object: { type: 'string', description: 'Названный адрес, номер дома, объект или клиент. Не включай в название задачи.' },
@@ -63,7 +66,7 @@ export function systemPrompt(today) {
   return [
     'Ты разбираешь надиктованные заметки плиточника-отделочника и превращаешь их в вызовы функций.',
     `Сегодня ${today} (${wd}). Относительные даты считай от сегодня.`,
-    'Одна заметка может содержать несколько задач — вызови create_task для каждой.',
+    'Одна диктовка может содержать несколько самостоятельных записей — вызови create_task для каждой. Если человек явно просит заметку, не разбивай её текст на задачи. Выбирай kind: note для заметки, reminder для напоминания, event для встречи или события, task для задачи.',
     'Не выдумывай сроки, время, объекты, цифры и имена: если их нет в тексте, не передавай поле.',
     'Для строительных работ отдельно выделяй объём с единицей измерения и адрес с номером дома, даже если перед ним нет слова «адрес».',
     'Если человек говорит, что что-то сделано, вызови complete_task.',
@@ -86,7 +89,7 @@ export function validateCommands(calls) {
   for (const c of calls) {
     const a = c.args || {};
     if (c.name === 'create_task') {
-      const title = typeof a.title === 'string' ? a.title.trim().slice(0, 200) : '';
+      const title = typeof a.title === 'string' ? a.title.trim().slice(0, a.kind === 'note' ? 2000 : 200) : '';
       if (!title) continue;
       out.push({
         type: 'add',
@@ -95,6 +98,9 @@ export function validateCommands(calls) {
         time: isValidTime(a.time) ? a.time : null,
         object: typeof a.object === 'string' && a.object.trim() ? a.object.trim().slice(0, 80) : null,
         ...(typeof a.volume === 'string' && a.volume.trim() ? { volume: a.volume.trim().slice(0, 40) } : {}),
+        ...(a.kind === 'note' ? { kind:'note' } : ['event','reminder'].includes(a.kind) ? { entryType:a.kind } : {}),
+        ...(['home','work','health','family','none'].includes(a.folder) ? { folder:a.folder === 'none' ? null : a.folder } : {}),
+        ...(typeof a.calendar === 'boolean' ? { calendar:a.calendar } : ['event','reminder'].includes(a.kind) ? { calendar:true } : {}),
         via: 'ai',
       });
     } else if (c.name === 'complete_task') {

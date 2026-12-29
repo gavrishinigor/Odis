@@ -8,6 +8,17 @@ const E = '(?![\\p{L}\\d])';
 const re = (src, flags = 'iu') => new RegExp(src, flags);
 
 const MONTHS = { января: 0, февраля: 1, марта: 2, апреля: 3, мая: 4, июня: 5, июля: 6, августа: 7, сентября: 8, октября: 9, ноября: 10, декабря: 11 };
+// Dictation commonly produces genitive ordinals rather than digits.
+const ORDINAL = [
+  '', 'первого', 'второго', 'третьего', 'четвертого', 'пятого', 'шестого', 'седьмого', 'восьмого', 'девятого',
+  'десятого', 'одиннадцатого', 'двенадцатого', 'тринадцатого', 'четырнадцатого', 'пятнадцатого', 'шестнадцатого',
+  'семнадцатого', 'восемнадцатого', 'девятнадцатого', 'двадцатого',
+  ...['первого', 'второго', 'третьего', 'четвертого', 'пятого', 'шестого', 'седьмого', 'восьмого', 'девятого'].map(x => 'двадцать ' + x),
+  'тридцатого', 'тридцать первого'
+];
+const ordinalForms = Object.fromEntries(ORDINAL.flatMap((word, day) => word ? [[word, day], [word.replace(/третьего$/u, 'третье').replace(/ого$/u, 'ое'), day]] : []));
+const ORDINAL_DAY = Object.keys(ordinalForms).sort((a, b) => b.length - a.length).join('|');
+const dayNumber = word => /^\d+$/u.test(word) ? Number(word) : ordinalForms[word.toLowerCase()];
 const WD_STEMS = [['воскресень', 0], ['понедельник', 1], ['вторник', 2], ['сред', 3], ['четверг', 4], ['пятниц', 5], ['суббот', 6]];
 
 export function normalize(text) {
@@ -23,12 +34,14 @@ function cut(s, match, leading = false) {
 }
 
 // ---------- время ----------
-const CLOCK_WORDS = { час: 1, один: 1, два: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12 };
-const CLOCK_HOUR = `(?:\\d{1,2}|${Object.keys(CLOCK_WORDS).join('|')})`;
+const CLOCK_WORDS = { час: 1, один: 1, два: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15, шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19, двадцать: 20, "двадцать один": 21, "двадцать два": 22, "двадцать три": 23 };
+const CLOCK_HOUR = `(?:\\d{1,2}|${Object.keys(CLOCK_WORDS).sort((a,b) => b.length-a.length).join('|')})`;
 const clockHour = (word) => CLOCK_WORDS[word.toLowerCase()] ?? Number(word);
+const smallCount = '(?:[0-9]{1,3}|один|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)';
+const count = (word) => ({ одну: 1, две: 2 }[word.toLowerCase()] ?? clockHour(word));
 export function extractTime(s, { leading = false } = {}) {
   const start = leading ? '^' : B;
-  let m = s.match(re(`${start}(?:в|к|до|около)\\s+(\\d{1,2})[:.](\\d{2})${E}`));
+  let m = s.match(re(`${start}(?:в|к|до|около)\\s+(\\d{1,2})[:.](\\d{2})${E}(?!\\.\\d)`));
   if (m) {
     const h = +m[1], min = +m[2];
     if (h <= 23 && min <= 59) return { time: `${pad(h)}:${pad(min)}`, rest: cut(s, m, leading) };
@@ -47,6 +60,12 @@ export function extractTime(s, { leading = false } = {}) {
   }
   m = s.match(re(`${start}(?:в|к)\\s+(${CLOCK_HOUR})\\s+час(?:а|ов)?${E}`));
   if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m, leading) };
+  // Браузер часто диктует «в 10» без слова «часов». Не путать с датой,
+  // площадью или количеством (например «до 10 килограммов»).
+  {
+    m = s.match(re(`${start}(?:в|к)\\s+(${CLOCK_HOUR})${E}(?![.:,]\\d)(?!\\s+(?:(?:${Object.keys(MONTHS).join('|')})|кг|килограмм\\p{L}*|метр\\p{L}*|квадрат\\p{L}*|м[²2]?|часов\\s+работы|человек\\p{L}*|этаж\\p{L}*|раз\\p{L}*|рубл\\p{L}*|рук\\p{L}*|дн\\p{L}*|недел\\p{L}*)${E})`));
+    if (m && clockHour(m[1]) <= 23) return { time: `${pad(clockHour(m[1]))}:00`, rest: cut(s, m, leading) };
+  }
   // «утром / днём / вечером» без часа: из названия убираем, время не выдумываем
   if (leading) {
     m = s.match(re(`^(?:в|к)\\s+(${CLOCK_HOUR})(?=\\s*[:,;—–]|\\s*$)`));
@@ -66,16 +85,22 @@ export function extractDate(s, today, { leading = false } = {}) {
   if ((m = s.match(re(`${start}${pre}(\\d{4}-\\d{2}-\\d{2})${E}`))) && isISO(m[1])) {
     return { due: m[1], rest: cut(s, m, leading) };
   }
+  // Дата в привычном русском формате: 01.01.2027, 1/1/27.
+  if ((m = s.match(re(`${start}${pre}(\\d{1,2})[./](\\d{1,2})[./](\\d{4}|\\d{2})${E}`)))) {
+    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const due = `${year}-${pad(+m[2])}-${pad(+m[1])}`;
+    if (isISO(due)) return { due, rest: cut(s, m, leading) };
+  }
   if ((m = s.match(re(`${start}${pre}послезавтра${E}`)))) return { due: addDays(today, 2), rest: cut(s, m, leading) };
   if ((m = s.match(re(`${start}${pre}завтра(?:шн(?:ий|юю|его))?${E}`)))) return { due: addDays(today, 1), rest: cut(s, m, leading) };
   if ((m = s.match(re(`${start}${pre}сегодня(?:шн(?:ий|юю|его))?${E}`)))) return { due: today, rest: cut(s, m, leading) };
-  if ((m = s.match(re(`${start}через\\s+(\\d{1,3})\\s+(?:дн(?:я|ей)|день)${E}`)))) return { due: addDays(today, +m[1]), rest: cut(s, m, leading) };
-  if ((m = s.match(re(`${start}через\\s+(\\d{1,2})\\s+недел(?:ю|и|ь)${E}`)))) return { due: addDays(today, 7 * +m[1]), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}через\\s+(${smallCount})\\s+(?:дн(?:я|ей)|день)${E}`)))) return { due: addDays(today, count(m[1])), rest: cut(s, m, leading) };
+  if ((m = s.match(re(`${start}через\\s+(${smallCount})\\s+недел(?:ю|и|ь)${E}`)))) return { due: addDays(today, 7 * count(m[1])), rest: cut(s, m, leading) };
   if ((m = s.match(re(`${start}через\\s+неделю${E}`)))) return { due: addDays(today, 7), rest: cut(s, m, leading) };
 
   const months = Object.keys(MONTHS).join('|');
-  if ((m = s.match(re(`${start}${pre}(\\d{1,2})\\s+(${months})${E}(?:\\s+(\\d{4})${E}(?:\\s+года${E})?)?`)))) {
-    const day = +m[1], mon = MONTHS[m[2].toLowerCase()];
+  if ((m = s.match(re(`${start}${pre}(\\d{1,2}|${ORDINAL_DAY})\\s+(${months})${E}(?:\\s+(\\d{4})${E}(?:\\s+года${E})?)?`)))) {
+    const day = dayNumber(m[1]), mon = MONTHS[m[2].toLowerCase()];
     const t = fromISO(today);
     const y = m[3] ? Number(m[3]) : t.getFullYear();
     let cand = new Date(y, mon, day);
@@ -162,18 +187,19 @@ function extractAddress(s) {
 
 const CALENDAR_ROUTE = re(`${B}(?:(без\\s+(?:(?:google|гугл)\\s+)?календаря|не\\s+в\\s+(?:(?:google|гугл)\\s+)?календарь|только\\s+в\\s+odis)|в\\s+(?:(?:google|гугл)\\s+)?календарь)${E}`, 'giu');
 export const calendarRoutes = (text) => [...text.matchAll(CALENDAR_ROUTE)].map((match) => !match[1]);
+const EVENT = re(`${B}(?:встреч[ауе]|созвон|совещание|событие|прием\\s+у\\s+врача)${E}`);
 const REMINDER = re(`${B}(?:напомни(?:ть)?|напоминание)${E}`);
 
 // ---------- команды ----------
 const ADD_TRIGGER = re(
   '^(?:пожалуйста[, ]*)?(?:' +
-    `(?:добавь|создай|запиши|поставь|внеси|занеси)${E}\\s*(?:мне\\s+)?(?:новую\\s+)?(?:(?:задачу|задачи|дело|напоминание)${E})?\\s*[:,\\-–—]?\\s*` +
+    `(?:добавь|создай|запиши|поставь|внеси|занеси|запланируй|назначь)${E}\\s*(?:мне\\s+)?(?:новую\\s+)?(?:(?:задачу|задачи|дело|напоминание|событие)${E})?\\s*[:,\\-–—]?\\s*` +
     '|' +
     `напомни(?:ть)?${E}\\s*(?:мне\\s+)?(?:про\\s+|о\\s+|об\\s+)?` +
     '|' +
     `(?:мне\\s+)?(?:надо|нужно|необходимо|не\\s+забыть|не\\s+забудь)${E}\\s*[:,\\-–—]?\\s*` +
     '|' +
-    `(?:задача|дело|напоминание)${E}\\s*[:,\\-–—]?\\s*` +
+    `(?:задача|дело|напоминание|событие)${E}\\s*[:,\\-–—]?\\s*` +
     ')',
 );
 
@@ -227,19 +253,21 @@ export function parse(text, today, { assumeTask = false } = {}) {
   const late = trig ? null : rest.match(ADD_TRIGGER);
   if (late) rest = rest.slice(late[0].length);
   if (area.volume) rest = rest.replace(/^(уложить|уложи|положить|положи|укладывать)\s+плитки(?!\p{L})/iu, '$1 плитку');
-  const title = cleanTitle(rest);
-  const hasHint = assumeTask || Boolean(trig || late || routes.length || (area.volume && WORK_LOCATION.test(body))) || d.due !== null || t.time !== null;
+  const title = cleanTitle(rest.replace(/^встречу(?=\s|$)/iu, 'встреча'));
+  const event = EVENT.test(trig?.[0] || late?.[0] || '') || /^\s*[,.:—–-]*\s*(?:встреч[ау]|созвон|совещание|событие|прием\s+у\s+врача)(?!\p{L})/iu.test(rest);
+  const hasHint = assumeTask || event || Boolean(trig || late || routes.length || (area.volume && WORK_LOCATION.test(body))) || d.due !== null || t.time !== null;
   if (!hasHint || !title) return { type: 'unknown', text: s };
   const reminder = REMINDER.test(trig?.[0] || late?.[0] || '');
   return { type: 'add', title, due: d.due || today, time: t.time, object: o.object,
     ...(area.volume ? { volume: area.volume } : {}),
-    ...(routes.length || reminder ? { calendar: !routes.some((route) => route[1]) } : {}), via: 'rules' };
+    ...(reminder ? { entryType: 'reminder' } : event ? { entryType: 'event' } : {}),
+    ...(routes.length || reminder || event ? { calendar: !routes.some((route) => route[1]) } : {}), via: 'rules' };
 }
 
 // Разбить длинную диктовку на фразы: по знакам препинания, переводам строк
 // и по словам-связкам («потом», «ещё», «а также», «и надо …»), если пунктуации нет.
 const TRIGGER_WORDS = '(?:надо|нужно|необходимо|напомни|добавь|запиши|создай|не\\s+забыть|не\\s+забудь)';
-const JOINERS = re(`\\s+(?:(?:и|а)\\s+)?(?:потом|затем|ещ[её]|а\\s+также|также|плюс)${E}\\s*(?:${TRIGGER_WORDS}${E}\\s*)?|\\s+(?:и|а)\\s+(?=${TRIGGER_WORDS}${E})|\\s+(?=${TRIGGER_WORDS}${E})`, 'giu');
+const JOINERS = re(`\\s+(?:(?:и|а)\\s+)?(?:потом|затем|ещ[её]|а\\s+также|также|плюс)${E}\\s*|\\s+(?:и|а)\\s+(?=${TRIGGER_WORDS}${E})|\\s+(?=${TRIGGER_WORDS}${E})`, 'giu');
 
 const SENTENCE_BREAK = re(`(?<=[.!?;])(?<!${B}(?:ул|пер|просп|кв|корп|стр|д|кв\\.\\sм)\\.)[ \\t]+|\\n+`);
 

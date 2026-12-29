@@ -171,7 +171,7 @@ export function saveSecrets(storage, secrets) {
 export function rollover(state, today) {
   let moved = 0;
   for (const t of state.tasks) {
-    if (t.kind !== 'note' && !t.done && t.due < today) {
+    if (t.kind !== 'note' && !['event', 'reminder'].includes(t.entryType) && !t.done && t.due < today) {
       t.carried += diffDays(today, t.due);
       t.due = today;
       moved += 1;
@@ -189,6 +189,7 @@ export function addTask(state, fields, now = new Date()) {
     id: newId(),
     title: String(fields.title).trim().slice(0, note ? 2000 : 200),
     kind: note ? 'note' : 'task',
+    ...(!note && ['event', 'reminder'].includes(fields.entryType) ? { entryType: fields.entryType } : {}),
     folder: taskFolder(fields.folder, fields.title, fields.object),
     due: dated ? fields.due : toISO(now),
     time: note && fields.preserveEmptyTime !== true ? noteTime(fields.time, calendar) : isValidTime(fields.time) ? fields.time : null,
@@ -264,7 +265,7 @@ export function plannedByDate(state) {
 }
 
 export function todayOpen(state, today) {
-  return state.tasks.filter((t) => !t.done && t.due && (t.kind === 'note' ? t.due === today : t.due <= today)).sort(byTime);
+  return state.tasks.filter((t) => !t.done && t.due && (t.kind === 'note' || ['event', 'reminder'].includes(t.entryType) ? t.due === today : t.due <= today)).sort(byTime);
 }
 
 export function todayDone(state, today) {
