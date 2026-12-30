@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ODIS</title>
   <meta name="description" content="Голосовой планировщик записей">
-  <meta name="odis-version" content="1.0.3">
+  <meta name="odis-version" content="1.1.0">
   <meta name="theme-color" content="#091931">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -14,8 +14,9 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="stylesheet" href="css/app.css?v=1.0.3">
-  <script type="module" src="js/launch.js?v=1.0.3"></script>
+  <link rel="preload" href="css/caveat.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="css/app.css?v=1.1.0">
+  <script type="module" src="js/launch.js?v=1.1.0"></script>
 </head>
 <body>
 
@@ -71,6 +72,7 @@
     </main>
 
     <footer class="quick-dock" id="dock">
+      <div class="dock-status err" id="pendingStatus" role="status"></div>
       <p class="dock-status" id="dockStatus" role="status" aria-live="polite"></p>
       <div class="capture-menu" id="captureMenu" hidden>
         <div class="capture-actions" hidden>

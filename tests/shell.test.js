@@ -178,3 +178,17 @@ test('iOS install does not request deprecated translucent status-bar mode', () =
   assert.match(html,/name="theme-color" content="#091931"/);
   assert.match(read('js/theme.js'),/#091931/);
 });
+
+test('ресурсы оформления доступны без сети, версии оболочки и пакета согласованы', () => {
+  const sw = read('sw.js');
+  const css = read('css/app.css');
+  for (const asset of ['paper.jpg', 'ink.svg', 'caveat.ttf']) {
+    assert.ok(css.includes(asset));
+    assert.ok(sw.includes("'css/" + asset + "'"));
+  }
+  assert.ok(read('css/OFL.txt').includes('SIL OPEN FONT LICENSE'));
+  assert.equal(JSON.parse(read('package.json')).version, APP_VERSION);
+  for (const path of ['css/app.css', 'js/launch.js']) {
+    assert.ok(read('index.html').includes(path + '?v=' + APP_VERSION));
+  }
+});

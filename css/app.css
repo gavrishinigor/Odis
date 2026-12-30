@@ -832,4 +832,124 @@ html,body,#app,#app:is([data-screen="home"],[data-screen="month"]),.sheet,.panel
 
 #app .mic-btn[data-state="opening"] .mic-ico {opacity:0}
 #app .mic-btn[data-state="opening"] .spin {opacity:1;animation:spin .8s linear infinite}
-#dockStatus .snack-btn {margin-left:7px;color:#b9dfff}
+#pendingStatus .snack-btn {margin-left:7px;color:#b9dfff}
+
+/* ODIS 1.1 · blue ink on paper */
+@font-face {
+  font-family: Caveat;
+  src: url("caveat.ttf") format("truetype");
+  font-weight: 400 700;
+  font-display: swap;
+}
+:root {
+  --pen: Caveat, system-ui, sans-serif;
+  --ink: #03091c;
+  --paper: url("paper.jpg") center / cover;
+  --rim: inset 0 2px white, inset 0 4px #28cbff, inset 0 -2px #011533, 0 3px var(--ink);
+}
+body {font-family:var(--pen);font-weight:650}
+#app[data-screen] {
+  background:radial-gradient(ellipse 100% 32% at 100% 51%,#00ceff,transparent 94%),
+    linear-gradient(150deg,#4f71a3 5%,#2589c2 48%,#052a6b 80%),var(--paper);
+  background-blend-mode:normal,hard-light,normal;
+}
+#app[data-screen="month"] .month-view .month-agenda-panel {
+  position:relative;border-top:3px solid var(--ink);
+  background:linear-gradient(150deg,#6385ac,#4779a5),var(--paper);
+  background-blend-mode:hard-light;box-shadow:var(--rim);
+}
+#app .month-bar h2,#app .month-day-title,#app .day-summary h1 {
+  font-family:var(--pen);font-weight:700;letter-spacing:0;color:white;
+}
+#app .month-bar h2 {font-size:clamp(24px,7vw,31px)}
+#app .month-arrow {color:white;font:700 30px/1 system-ui}
+#app .month-weekdays {font-size:18px;font-weight:700;line-height:1;color:white}
+#app .month-day .month-number {font-size:23px;font-weight:700;line-height:1}
+#app .month-day[aria-pressed=true] .month-number {
+  color:var(--ink);box-shadow:0 0 0 1.6px var(--ink),3px -3px white;
+}
+#app .month-day[data-outside=true] .month-number {color:#a5d4ff}
+#app .month-count {box-shadow:0 0 0 1px var(--ink);background:#ffdf65}
+#app .day-summary {position:relative}
+#app .day-summary p {font-size:17px;color:#fff;line-height:1.1}
+#app .day-summary h1 {font-size:clamp(26px,min(9vw,4.5dvh),39px);line-height:1.02;text-shadow:0 1px 3px #003375}
+#app .month-day-title {font-size:25px}
+#app .month-empty {color:#fff;font-size:19px;font-weight:650}
+#app .add-toggle svg {stroke-width:3}
+#app .month-bar,#app .odis-nav {position:relative}
+#app .day-summary::after,#app .month-bar::after,#app .month-agenda-panel::before,
+#app .odis-nav::before,#app .mic-btn::after {
+  content:"";position:absolute;pointer-events:none;background:url("ink.svg") center/100% 100% no-repeat;
+}
+#app .day-summary::after {right:0;top:9%;width:33%;height:32%}
+#app .month-bar::after {width:43px;height:14px;right:-15px;top:0;transform:rotate(-15deg)}
+#app .month-agenda-panel::before {right:2px;top:8px;width:48px;height:13px;transform:scaleX(-1)}
+#app .odis-nav {
+  background:linear-gradient(165deg,#547da2,#4883aa),var(--paper);
+  background-blend-mode:hard-light;border:3px solid var(--ink);box-shadow:var(--rim);
+  padding:5px 6px;
+}
+#app .odis-nav::before {width:19%;height:16px;left:6%;top:-5px}
+#app .nav-tab {color:white;font:700 clamp(13px,4vw,18px)/1 var(--pen);gap:2px}
+#app .nav-tab svg {stroke-width:2.3;filter:drop-shadow(1px 1px 0 #000)}
+#app .nav-tab[aria-current="page"] svg {color:#9beaff;stroke-width:3}
+#app .odis-nav .mic-btn {border:2px solid var(--ink);box-shadow:1px 2px 0 #000,-2px -2px 0 white}
+#app .mic-btn::after {width:19px;height:10px;right:-8px;top:-3px;transform:scaleX(-1)}
+#app .odis-nav .mic-btn svg {width:28px;height:28px;stroke-width:2.4}
+#app .mic-btn .spin {border-width:4px 2px 3px 1px}
+@media (prefers-reduced-motion:no-preference) {
+  #app .mic-btn[data-state="rec"]::after {animation:ink-wave .7s ease-in-out infinite alternate}
+  #app .month-day[aria-pressed=true] .month-number {animation:ink-circle .16s ease-out}
+}
+@keyframes ink-wave {to {transform:scale(-1.6,1.5) translateY(-3px)}}
+@keyframes ink-circle {from {clip-path:inset(0 100% 0 0)} to {clip-path:inset(0)}}
+
+/* Lists, capture, forms and themed panels */
+#app .month-agenda-panel .card:last-child,#app .month-agenda-panel .card,#app .card,#app .route,#app .dock-row,#app .quick-dock .dock-status.show {
+  background:#072b69ed;border:2px solid var(--ink);box-shadow:inset 0 1px #82dcff,0 2px var(--ink);
+}
+#app .card .card-title,#app .route-label {font-size:20px;font-weight:700;letter-spacing:0}
+#app .agenda-time {font-size:18px;font-weight:700;color:#fff}
+#app .card .chip,#app .quick-dock .dock-status {font-size:16px;color:#d2eaff}
+#app .quick-dock .dock-status.err {color:#ffd4cb}
+#settings,#sheet,#modal,#settings .panel-top {
+  background:linear-gradient(var(--surface),var(--surface)),var(--paper);
+  background-blend-mode:color,normal;
+}
+html[data-theme="light"] :is(#settings,#sheet,#modal,#settings .panel-top) {background-blend-mode:screen,normal}
+#sheet,#modal,#settings .panel-bar,#settings .group.glass,#snackbar,.btn,.field :is(input,textarea,select),.seg {
+  border:2px solid var(--ink);box-shadow:inset 0 1px #ffffff91,0 2px var(--ink);
+}
+#settings .panel-title,.sheet-title,.modal-title {font-size:21px;line-height:1.1}
+#settings .row,#settings .btn,.sheet .btn,.modal .btn,.modal-text,.snack-text {font-size:18px;line-height:1.2}
+#settings :is(.note,.help,.val),.field label,.keyboard-done,.sheet-close {font-size:16px}
+#app .dock-input,#sheet :is(textarea,input,select),#settings .input {font-size:19px;font-weight:650}
+#settings input[type="text"],#settings input[type="password"] {font:16px system-ui}
+@media(max-width:360px) {
+  #app .quick-dock {padding-inline:6px}
+  #app .nav-tab {font-size:13px}
+  #settings .panel-title {font-size:17px}
+}
+@media(max-height:700px) {
+  #app .day-summary p {font-size:15px}
+  #app .month-day .month-number {font-size:20px}
+  #app .month-weekdays {font-size:16px}
+  #app .day-summary h1 {font-size:25px}
+  #app .month-bar h2 {font-size:23px}
+}
+#app .month-view {align-items:stretch}
+#app .route + .route {margin-top:5px}
+#app .group-title,#settings .row .sub {font-size:16px}
+#app .day-summary::before {
+  content:"";position:absolute;right:3%;bottom:19%;width:15%;height:17px;
+  background:url("ink.svg") center/100% 100% no-repeat;pointer-events:none;
+}
+#app .quick-dock:has(.mic-btn:not([data-state="idle"])) #pendingStatus,
+#app .quick-dock:has(#dockForm:not([hidden])) #pendingStatus {display:none}
+#pendingStatus .snack-btn {min-height:44px;font-size:18px}
+@media(max-height:620px) {
+  #app[data-screen="month"] .main-view {overflow-y:auto}
+  #app .month-view {height:auto;min-height:100%}
+  #app .month-view .month-agenda-panel {min-height:225px;flex:1 0 auto;overflow:visible}
+  #app #monthAgenda {overflow:visible}
+}

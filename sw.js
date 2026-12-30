@@ -1,6 +1,6 @@
 // Service worker ODIS: кэш оболочки приложения для работы без сети.
 // Запросы к API (другие адреса) НЕ кэшируются и не трогаются.
-const VERSION = '1.0.3'; // держать равным js/version.js (проверяется тестом)
+const VERSION = '1.1.0'; // держать равным js/version.js (проверяется тестом)
 const CACHE = `odis-shell-${VERSION}`;
 const ASR_CACHE = 'odis-asr-sherpa-gigaam-v4-v1';
 const SHELL = [
@@ -8,6 +8,9 @@ const SHELL = [
   'index.html',
   'manifest.webmanifest',
   'css/app.css',
+  'css/caveat.ttf',
+  'css/paper.jpg',
+  'css/ink.svg',
   'js/launch.js',
   'js/app.js',
   'js/ui.js',

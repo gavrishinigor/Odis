@@ -529,18 +529,30 @@ let recLimit = null;
 const MAX_REC_MS = 600000;
 const pendingCaptures = []; // mirrored in local IndexedDB until the calendar transaction commits
 
+// Only report persistence after a committed IndexedDB write. A failed
+// transcript update does not invalidate an earlier successful audio save.
+const savedAudio = new WeakSet();
+async function persistCapture(entry) {
+  rememberVoice(entry);
+  if (await savePending(entry) != null) savedAudio.add(entry);
+}
+
 function showPendingCapture(reason = '') {
-  if (!pendingCaptures.length) return;
-  status((reason ? reason + ' ' : '') + 'Аудиозапись сохранена для повтора. ' +
-    (pendingCaptures.length > 1 ? 'Записей: ' + pendingCaptures.length + '. ' : ''), { error: true, ms: 0 });
-  const retry = h('button.snack-btn', { type: 'button', onclick: () => void retryCapture() }, 'Повторить');
-  $('dockStatus').append(retry);
+  const panel = $('pendingStatus');
+  const count = pendingCaptures.length;
+  dock.dataset.pendingCapture = String(count > 0);
+  panel.classList.toggle('show', count > 0);
+  panel.replaceChildren();
+  if (!count) return;
+  const warning = pendingCaptures.every(item => savedAudio.has(item))
+    ? 'Аудиозапись сохранена для повтора.'
+    : 'Есть аудио только в памяти. Повторите обработку до закрытия ODIS.';
+  panel.append(reason ? reason + ' ' : '', warning, count > 1 ? ' Записей: ' + count : '',
+    h('button.snack-btn', { type: 'button', onclick: () => void retryCapture() }, 'Повторить'));
 }
 
 function holdCapture(entry, reason) {
-  if(!pendingCaptures.some(item=>item.id===entry.id))pendingCaptures.push(entry);
-  void savePending(entry);
-  $('dock').dataset.pendingCapture = 'true';
+  if (!pendingCaptures.some(item => item.id === entry.id)) pendingCaptures.push(entry);
   showPendingCapture(reason);
 }
 
@@ -552,18 +564,18 @@ async function retryCapture() {
   status('Повторно обрабатываю запись…', { ms: 0 });
   try {
     if (!entry.text) entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
-    rememberVoice(entry);await savePending(entry);
+    await persistCapture(entry);
     if (await saveVoice(entry.text, { partial: entry.partial, captureID:entry.id, referenceDate:entry.today })) {
       await removePending(entry.id);
       pendingCaptures.shift();
-      $('dock').dataset.pendingCapture = String(Boolean(pendingCaptures.length));
-      if (pendingCaptures.length) showPendingCapture();
+      showPendingCapture();
     } else showPendingCapture('Не удалось сохранить.');
   } catch(error) {
     showPendingCapture(error.message);
   } finally {
     captureDate = null;
     setMic('idle');
+    if (pendingCaptures.length) status('');
   }
 }
 
@@ -643,10 +655,10 @@ async function finishRecording() {
     const rec = await recorder.stop();
     if (!rec || !rec.blob.size) throw new Error(rec?.error || 'Нет звука — проверьте доступ к микрофону');
     entry = { id:S.newId(), blob:rec.blob, partial:Boolean(rec.partial), date:captureDate, today:captureToday||app.today(), created:Date.now() };
-    rememberVoice(entry);await savePending(entry);
+    await persistCapture(entry);
     terminalMessage = rec.error || '';
     entry.text = await localTranscribe(entry.blob, { onProgress: localAsrProgress });
-    rememberVoice(entry);await savePending(entry);
+    await persistCapture(entry);
     if (await saveVoice(entry.text, { partial: entry.partial, captureID:entry.id, referenceDate:entry.today })) {
       await removePending(entry.id);
       entry = null;
@@ -654,19 +666,20 @@ async function finishRecording() {
       showCapture(false);
       if (terminalMessage) status(terminalMessage + ' Распознанный текст сохранён.', { error: true, ms: 7000 });
     } else {
+      status('');
       holdCapture(entry, 'Не удалось сохранить текст.');
       entry = null;
     }
   } catch (e) {
     recorder.cancel();
     if (entry?.blob || entry?.text) {
+      status('');
       holdCapture(entry, e.message);
       entry = null;
     } else status(e.message + '. Попробуйте снова.', { error: true, ms: 9000 });
   } finally {
     captureDate = null;
     setMic('idle');
-    if (pendingCaptures.length && !$('dockStatus').querySelector('button')) showPendingCapture();
   }
 }
 
@@ -866,7 +879,7 @@ async function boot() {
   checkDay();
   for(const entry of (await listPending()).sort((a,b)=>(a.created||0)-(b.created||0))){
     if(app.state.voiceCaptureIds?.includes(entry.id))await removePending(entry.id);
-    else if(entry.blob?.size)holdCapture(entry,'Незавершённая диктовка.');
+    else if (entry.blob?.size) { savedAudio.add(entry); holdCapture(entry, 'Незавершённая диктовка.'); }
   }
   runSync().catch(() => { /* ошибки покажет статус */ });
   if (storage.volatile) status('Хранилище недоступно (приватный режим?) — записи не сохранятся', { error: true, ms: 8000 });
